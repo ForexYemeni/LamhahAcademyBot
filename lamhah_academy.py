@@ -40,7 +40,7 @@ from telegram.ext import (Defaults, Application, CommandHandler, MessageHandler,
 
 # ---------------------------------------------------------------------
 # إصدار لمحة 11 — حذف آمن للدورات والطلاب مع نسخ SQLite احتياطية مفحوصة
-VERSION = "12.4.0"
+VERSION = "12.5.0"
 # الإعدادات العامة (متغيرات البيئة)
 # ---------------------------------------------------------------------
 TOKEN = (os.getenv("BOT_TOKEN") or "").strip().replace("\r", "").replace("\n", "")
@@ -1830,13 +1830,28 @@ def _issue_certificate_from_request(request_id, reviewer_id=0):
     return dict(cert), "issued"
 
 
+def _valid_certificate_pdf(path):
+    """Strictly validate the certificate PDF before caching or sending it."""
+    if not path or not os.path.isfile(path):
+        return False
+    try:
+        if os.path.getsize(path) < 800:
+            return False
+        with open(path, "rb") as handle:
+            return handle.read(5) == b"%PDF-"
+    except (OSError, ValueError):
+        return False
+
+
 async def _deliver_v12_certificate(bot, student, cert, bot_user):
     path = cert.get("pdf_path") if isinstance(cert, dict) else cert["pdf_path"]
-    if not path or not os.path.exists(path):
-        path = build_certificate_pdf(cert["student_name"], cert["course_title"], cert["code"],
-                                     cert["grade"], bot_user, kind="completion")
-        if path:
+    if not _valid_certificate_pdf(path):
+        path = build_certificate_pdf(cert["student_name"], cert["course_title"],
+                                     cert["code"], cert["grade"], bot_user, kind="completion")
+        if path and _valid_certificate_pdf(path):
             q("UPDATE certificates SET pdf_path=? WHERE id=?", (path, cert["id"]))
+        else:
+            path = None
     msg = (f"🏆 مبروك {student['full_name']}!\nتم اعتماد طلب شهادة إتمام دورة «{cert['course_title']}»."
            f"\n\n🔑 رقم الشهادة: {cert['code']}\nيمكن التحقق منها عبر /verify")
     try:
@@ -3181,22 +3196,18 @@ async def certdl_cb(update: Update, context: ContextTypes.DEFAULT_TYPE):
         return
 
     path = (cert["pdf_path"] or "").strip()
-    valid_pdf = False
-    if path and os.path.isfile(path):
-        try:
-            valid_pdf = os.path.getsize(path) >= 800 and open(path, "rb").read(5) == b"%PDF-"
-        except OSError:
-            valid_pdf = False
-    if not valid_pdf:
+    if not _valid_certificate_pdf(path):
         path = build_certificate_pdf(cert["student_name"], cert["course_title"],
                                      cert["code"], cert["grade"], bot_username(context),
                                      kind=cert["kind"] or "completion")
-        if path:
+        if path and _valid_certificate_pdf(path):
             q("UPDATE certificates SET pdf_path=? WHERE id=?", (path, cert["id"]))
+        else:
+            path = None
 
     try:
-        if not path or not os.path.isfile(path) or os.path.getsize(path) < 800:
-            raise RuntimeError("لم يتم إنشاء ملف PDF صالح. تحقق من خط Amiri ومكتبات PDF.")
+        if not _valid_certificate_pdf(path):
+            raise RuntimeError("لم يتم إنشاء ملف PDF صالح. تحقق من تثبيت reportlab وqrcode وخط Amiri ومجلد الشهادات.")
         with open(path, "rb") as f:
             if f.read(5) != b"%PDF-":
                 raise RuntimeError("ملف الشهادة الناتج ليس PDF صالحاً")
@@ -8466,13 +8477,18 @@ async def ps_certm(update, context, payload):
     bu = bot_username(context)
     path = build_certificate_pdf(cert["student_name"], cert["course_title"], cert["code"],
                                  cert["grade"], bu)
-    if path:
+    if path and _valid_certificate_pdf(path):
         q("UPDATE certificates SET pdf_path=? WHERE id=?", (path, cert["id"]))
+    else:
+        path = None
     await update.message.reply_text(f"✅ أُصدرت الشهادة {cert['code']} لـ {s['full_name']}.")
     try:
         if path:
-            await context.bot.send_document(uid, open(path, "rb"),
-                                            caption=f"🏆 شهادتك في «{cert['course_title']}»\n🔑 {cert['code']}", protect_content=True)
+            with open(path, "rb") as pdf_file:
+                await context.bot.send_document(uid, pdf_file,
+                                                caption=f"🏆 شهادتك في «{cert['course_title']}»\n🔑 {cert['code']}",
+                                                filename=f"LAMHAH_Certificate_{cert['code']}.pdf",
+                                                protect_content=True)
         else:
             await notify(context.bot, uid,
                          f"🏆 منحتك الإدارة شهادة في «{cert['course_title']}»\n🔑 {cert['code']}")
@@ -9181,14 +9197,15 @@ def coupon_validate(code, base_amount=None):
 
 def build_cert_pdf_for(cert_row, bot_user):
     path = cert_row["pdf_path"]
-    if path and os.path.exists(path):
+    if _valid_certificate_pdf(path):
         return path
     path = build_certificate_pdf(cert_row["student_name"], cert_row["course_title"],
                                  cert_row["code"], cert_row["grade"], bot_user,
                                  kind=cert_row["kind"] or "completion")
-    if path:
+    if path and _valid_certificate_pdf(path):
         q("UPDATE certificates SET pdf_path=? WHERE id=?", (path, cert_row["id"]))
-    return path
+        return path
+    return None
 
 
 def backup_integrity(path):
