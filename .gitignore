@@ -1,0 +1,16 @@
+.env
+.env.*
+bot.env
+*.db
+*.sqlite
+*.sqlite3
+*.pickle
+*.log
+launcher.pid
+.supervisor.lock/
+__pycache__/
+*.pyc
+data/
+certs/
+backups/
+logs/
