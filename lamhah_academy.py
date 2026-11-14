@@ -1176,13 +1176,18 @@ def enroll_student(sid, cid, source):
 
 
 def course_progress(sid, cid):
-    """يعيد عدد الدروس المكتملة فعلياً، لا مجرد الدروس التي فتحها الطالب."""
-    total = lessons_count(cid)
-    if not total:
+    """يحسب الإكمال من الدروس الموجودة فعلياً في الدورة فقط، مع تجاهل سجلات التقدم اليتيمة/المكررة."""
+    total_row = q("SELECT COUNT(*) AS c FROM lessons WHERE course_id=?", (cid,), "one")
+    total = int(total_row["c"] or 0)
+    if total <= 0:
         return 0, 0, 0
-    completed = q("SELECT COUNT(*) AS c FROM lesson_progress WHERE student_id=? AND course_id=? AND completed_at IS NOT NULL",
-                  (sid, cid), "one")["c"]
-    return completed, total, min(int(completed * 100 / total), 100)
+    done_row = q("""SELECT COUNT(DISTINCT l.id) AS c
+                    FROM lessons l
+                    JOIN lesson_progress p ON p.lesson_id=l.id AND p.course_id=l.course_id
+                    WHERE l.course_id=? AND p.student_id=? AND p.completed_at IS NOT NULL""",
+                 (cid, sid), "one")
+    completed = min(int(done_row["c"] or 0), total)
+    return completed, total, min(100, int(completed * 100 / total))
 
 
 def mark_lesson_viewed(sid, lesson):
@@ -1474,12 +1479,25 @@ def course_card_text(course, progress_line=None):
                       "تعلم بتميّز • اصنع مستقبلك مع لمحة")
 
 
-def student_course_kb(course, enrolled):
+def student_course_kb(course, enrolled, student_id=None):
     cid = course["id"]
     rows = []
     if enrolled:
-        rows.append([InlineKeyboardButton("▶️ متابعة الدروس", callback_data=f"les:{cid}:auto")])
-        rows.append([InlineKeyboardButton("🗂 محتوى الدورة", callback_data=f"mods:{cid}")])
+        done, total, pct = course_progress(student_id, cid) if student_id else (0, lessons_count(cid), 0)
+        if total > 0 and done >= total:
+            req = q("SELECT * FROM certificate_requests WHERE student_id=? AND course_id=? AND status='pending' ORDER BY id DESC LIMIT 1",
+                    (student_id, cid), "one") if student_id else None
+            cert = q("SELECT * FROM certificates WHERE telegram_id=? AND course_id=? AND kind='completion' AND status='active' ORDER BY id DESC LIMIT 1",
+                     (q("SELECT telegram_id FROM students WHERE id=?", (student_id,), "one")["telegram_id"], cid), "one") if student_id else None
+            rows.append([InlineKeyboardButton("🏆 الشهادة صادرة · عرض شهاداتي", callback_data="certlist")]) if cert else None
+            if not cert and req:
+                rows.append([InlineKeyboardButton("⏳ طلب الشهادة قيد المراجعة", callback_data="noop")])
+            elif not cert and int(course["cert_enabled"] or 0):
+                rows.append([InlineKeyboardButton("🎓 طلب إصدار الشهادة", callback_data=f"certreq:{cid}")])
+            rows.append([InlineKeyboardButton("✅ الدورة مكتملة · 100%", callback_data=f"mods:{cid}")])
+        else:
+            rows.append([InlineKeyboardButton("▶️ متابعة الدروس", callback_data=f"les:{cid}:auto")])
+            rows.append([InlineKeyboardButton("🗂 محتوى الدورة", callback_data=f"mods:{cid}")])
         rows.append([InlineKeyboardButton("📥 طلب ترخيص تنزيل الدورة", callback_data=f"dlreq:{cid}")])
     else:
         rows.append([InlineKeyboardButton("✍️ الالتحاق بالدورة", callback_data=f"enr:{cid}")])
@@ -2272,7 +2290,51 @@ async def course_card_cb(update: Update, context: ContextTypes.DEFAULT_TYPE):
     if enrolled:
         viewed, total, pct = course_progress(s["id"], cid)
         progress_line = f"📊 تقدمك: {pct}% ({viewed}/{total} درس)"
-    await swap(qry, course_card_text(course, progress_line), student_course_kb(course, enrolled))
+    await swap(qry, course_card_text(course, progress_line), student_course_kb(course, enrolled, s["id"] if enrolled and s else None))
+
+
+async def certificate_request_student_cb(update: Update, context: ContextTypes.DEFAULT_TYPE):
+    qry = update.callback_query
+    await qry.answer()
+    s = get_student(qry.from_user.id)
+    try:
+        cid = int(qry.data.split(":")[1])
+    except (ValueError, IndexError):
+        await qry.answer("طلب غير صالح", show_alert=True)
+        return
+    course = course_by_id(cid)
+    if not s or not course or not is_enrolled(s["id"], cid):
+        await qry.answer("لا يمكن التحقق من الالتحاق بالدورة", show_alert=True)
+        return
+    done, total, pct = course_progress(s["id"], cid)
+    if total <= 0 or done != total or pct != 100:
+        await qry.answer("أكمل جميع دروس الدورة أولاً", show_alert=True)
+        return
+    if not int(course["cert_enabled"] or 0):
+        await qry.answer("إصدار الشهادة غير مفعّل لهذه الدورة", show_alert=True)
+        return
+    student, eligible_course, grade = _certificate_eligibility(s["id"], cid)
+    if not student:
+        await qry.answer("قد تكون هناك متطلبات إضافية، مثل اجتياز الاختبار النهائي", show_alert=True)
+        return
+    existing = q("SELECT * FROM certificates WHERE telegram_id=? AND course_id=? AND kind='completion' AND status='active' ORDER BY id DESC LIMIT 1",
+                 (s["telegram_id"], cid), "one")
+    if existing:
+        await qry.answer("الشهادة صادرة بالفعل", show_alert=True)
+        await swap(qry, f"🏆 شهادة الدورة «{course['title']}» صادرة بالفعل.\nرقم الشهادة: {existing['code']}",
+                   InlineKeyboardMarkup([[InlineKeyboardButton("📜 شهاداتي", callback_data="certlist")]]))
+        return
+    pending = q("SELECT id FROM certificate_requests WHERE student_id=? AND course_id=? AND status='pending' ORDER BY id DESC LIMIT 1",
+                (s["id"], cid), "one")
+    if pending:
+        await qry.answer("طلبك قيد المراجعة بالفعل", show_alert=True)
+        return
+    await maybe_issue_certificate(context.bot, s["id"], cid, bot_username(context))
+    await swap(qry, elite_card("طلب الشهادة", course["title"],
+        [elite_stat("الإنجاز", "100%", "✓"), elite_stat("الحالة", "تم إرسال الطلب للمراجعة", "◷")],
+        ["تم استلام طلبك بنجاح. ستصلك رسالة عند اعتماد الشهادة."],
+        "LAMHAH ACADEMY • CERTIFICATE SERVICE"),
+        InlineKeyboardMarkup([[InlineKeyboardButton("📜 شهاداتي وطلباتي", callback_data="certlist")]]))
 
 
 async def my_courses(update: Update, context: ContextTypes.DEFAULT_TYPE):
@@ -2302,7 +2364,9 @@ async def mods_cb(update: Update, context: ContextTypes.DEFAULT_TYPE):
         await qry.answer("يلزم الالتحاق بالدورة أولاً", show_alert=True)
         return
     all_lessons = lessons_ordered(cid)
-    viewed = {r["lesson_id"] for r in q("SELECT lesson_id FROM lesson_progress WHERE student_id=? AND course_id=? AND completed_at IS NOT NULL", (s["id"], cid), "all")}
+    viewed = {r["lesson_id"] for r in q("""SELECT DISTINCT p.lesson_id FROM lesson_progress p
+        JOIN lessons l ON l.id=p.lesson_id AND l.course_id=p.course_id
+        WHERE p.student_id=? AND p.course_id=? AND p.completed_at IS NOT NULL""", (s["id"], cid), "all")}
     total, done = len(all_lessons), sum(1 for l in all_lessons if l["id"] in viewed)
     pct = int(done * 100 / total) if total else 0
     kb = []
@@ -2316,7 +2380,18 @@ async def mods_cb(update: Update, context: ContextTypes.DEFAULT_TYPE):
     if free:
         done_free = sum(1 for l in free if l["id"] in viewed)
         kb.append([InlineKeyboardButton(f"📖 دروس إضافية · {done_free}/{len(free)}", callback_data=f"modl:{cid}:0")])
-    kb.append([InlineKeyboardButton("▶️ استئناف التعلم", callback_data=f"les:{cid}:auto")])
+    if total > 0 and done >= total:
+        req = q("SELECT id FROM certificate_requests WHERE student_id=? AND course_id=? AND status='pending' LIMIT 1",
+                (s["id"], cid), "one")
+        cert = q("SELECT id FROM certificates WHERE telegram_id=? AND course_id=? AND kind='completion' AND status='active' LIMIT 1",
+                 (s["telegram_id"], cid), "one")
+        if not cert and not req and int(course["cert_enabled"] or 0):
+            kb.append([InlineKeyboardButton("🎓 طلب إصدار الشهادة", callback_data=f"certreq:{cid}")])
+        elif req:
+            kb.append([InlineKeyboardButton("⏳ طلب الشهادة قيد المراجعة", callback_data="noop")])
+        kb.append([InlineKeyboardButton("✅ اكتملت جميع الدروس", callback_data="noop")])
+    else:
+        kb.append([InlineKeyboardButton("▶️ استئناف التعلم", callback_data=f"les:{cid}:auto")])
     kb.append([InlineKeyboardButton("🔙 بطاقة الدورة", callback_data=f"crs:{cid}")])
     bar = "▰" * max(0,min(10,pct//10)) + "▱" * (10-max(0,min(10,pct//10)))
     text = elite_card("مركز التعلم", course["title"],
@@ -2341,7 +2416,9 @@ async def modl_cb(update: Update, context: ContextTypes.DEFAULT_TYPE):
         await qry.answer("لا توجد دروس في هذه الوحدة بعد", show_alert=True)
         return
     module = q("SELECT title FROM course_modules WHERE id=? AND course_id=?", (mid,cid), "one") if mid else None
-    viewed = {r["lesson_id"] for r in q("SELECT lesson_id FROM lesson_progress WHERE student_id=? AND course_id=? AND completed_at IS NOT NULL", (s["id"],cid), "all")}
+    viewed = {r["lesson_id"] for r in q("""SELECT DISTINCT p.lesson_id FROM lesson_progress p
+        JOIN lessons l ON l.id=p.lesson_id AND l.course_id=p.course_id
+        WHERE p.student_id=? AND p.course_id=? AND p.completed_at IS NOT NULL""", (s["id"],cid), "all")}
     kb=[]
     for i,l in enumerate(lessons_ordered(cid)):
         if (l["module_id"] or 0) != mid:
@@ -2419,9 +2496,25 @@ async def lesson_complete_cb(update: Update, context: ContextTypes.DEFAULT_TYPE)
     mark_lesson_completed(s["id"], lesson)
     done, total, pct = course_progress(s["id"], cid)
     await qry.answer("تم تسجيل إكمال الدرس بنجاح", show_alert=True)
-    await qry.message.reply_text(f"✅ أُكمل الدرس بنجاح.\nتقدمك الفعلي في الدورة: {done}/{total} ({pct}%).")
     if pct >= 100:
-        await maybe_issue_certificate(context.bot, s["id"], cid, bot_username(context))
+        course = course_by_id(cid)
+        req = q("SELECT id FROM certificate_requests WHERE student_id=? AND course_id=? AND status='pending' ORDER BY id DESC LIMIT 1",
+                (s["id"], cid), "one")
+        cert = q("SELECT id FROM certificates WHERE telegram_id=? AND course_id=? AND kind='completion' AND status='active' LIMIT 1",
+                 (s["telegram_id"], cid), "one")
+        cert_rows = [[InlineKeyboardButton("📜 عرض شهاداتي", callback_data="certlist")]]
+        if not cert and not req and course and int(course["cert_enabled"] or 0):
+            cert_rows.insert(0, [InlineKeyboardButton("🎓 طلب إصدار الشهادة", callback_data=f"certreq:{cid}")])
+        elif req:
+            cert_rows.insert(0, [InlineKeyboardButton("⏳ طلب الشهادة قيد المراجعة", callback_data="noop")])
+        await qry.message.reply_text(elite_card("اكتمل البرنامج التعليمي", course["title"] if course else "الدورة",
+            [elite_stat("نسبة الإنجاز", "100%", "✓"), elite_stat("الدروس", f"{done}/{total}", "▤"),
+             elite_stat("الحالة", "مكتملة", "◆")],
+            ["أحسنت! لقد أتممت جميع الدروس المطلوبة."],
+            "LAMHAH ACADEMY • LEARNING COMPLETED"),
+            reply_markup=InlineKeyboardMarkup(cert_rows))
+    else:
+        await qry.message.reply_text(f"✅ أُكمل الدرس بنجاح.\nتقدمك الفعلي في الدورة: {done}/{total} ({pct}%).")
 
 
 async def lesson_note_cb(update: Update, context: ContextTypes.DEFAULT_TYPE):
@@ -2985,6 +3078,28 @@ async def _handle_proof(update: Update, context: ContextTypes.DEFAULT_TYPE):
             log.warning("تعذر إشعار المدير %s: %s", aid, exc)
 
 # ------------------------- دوراتي وشهاداتي -------------------------
+async def my_certificates_cb(update: Update, context: ContextTypes.DEFAULT_TYPE):
+    qry = update.callback_query
+    await qry.answer()
+    uid = qry.from_user.id
+    rows = q("SELECT * FROM certificates WHERE telegram_id=? ORDER BY id DESC", (uid,), "all")
+    student = get_student(uid)
+    requests = q("""SELECT r.* FROM certificate_requests r JOIN students s ON s.id=r.student_id
+                    WHERE s.telegram_id=? AND r.status IN ('pending','rejected') ORDER BY r.id DESC LIMIT 10""",
+                 (uid,), "all")
+    lines = ["🏆 شهاداتك وطلباتك", "━━━━━━━━━━━━━━━━━━"]
+    for req in requests:
+        lines.append(("⏳ قيد المراجعة" if req["status"] == "pending" else "❌ مرفوض") +
+                     f" · {req['course_title_snapshot']} · #{req['id']}")
+    kb = []
+    for cert in rows:
+        if cert["status"] == "active":
+            lines.append(f"🎓 {cert['course_title']}\n🔑 {cert['code']}")
+            kb.append([InlineKeyboardButton(f"📥 تحميل {cert['course_title'][:24]}", callback_data=f"certdl:{cert['id']}")])
+    await swap(qry, "\n\n".join(lines) if rows or requests else "لا توجد شهادات أو طلبات حتى الآن.",
+               InlineKeyboardMarkup(kb) if kb else None)
+
+
 async def my_certificates(update: Update, context: ContextTypes.DEFAULT_TYPE):
     if await guest_or_banned_reply(update):
         return
@@ -3358,7 +3473,32 @@ async def refpayout_start_cb(update: Update, context: ContextTypes.DEFAULT_TYPE)
     if not s or s["role"] == "instructor" or is_admin(qry.from_user.id):
         await qry.answer("هذه الطريقة مخصصة لمكافآت إحالة الأعضاء.", show_alert=True); return
     context.user_data["ps:refpayout"] = {"stage": 1}
-    await qry.message.reply_text("💳 إعداد طريقة استلام مكافآت الإحالة\n\nأرسل اسم وسيلة الاستلام (الكريمي، جيب، جوالي، حوالة بنكية...):")
+    available = [x for x in DEFAULT_METHODS if x[0] not in CRYPTO_KEYS]
+    kb = [[InlineKeyboardButton(name, callback_data=f"rpprov:{key}")]
+          for key, name in available]
+    await qry.message.reply_text(elite_card("طريقة السحب", "اختر وسيلة الاستلام المتاحة",
+        [elite_stat("الخطوة", "1 من 3", "◆")],
+        ["اختر محفظتك أو وسيلة التحويل من الأزرار التالية."],
+        "LAMHAH ACADEMY • PAYOUT SETTINGS"), reply_markup=InlineKeyboardMarkup(kb))
+
+async def refpayout_provider_cb(update: Update, context: ContextTypes.DEFAULT_TYPE):
+    qry = update.callback_query
+    await qry.answer()
+    s = get_student(qry.from_user.id)
+    if not s or s["role"] == "instructor" or is_admin(qry.from_user.id):
+        await qry.answer("هذه الطريقة مخصصة لمكافآت إحالة الأعضاء.", show_alert=True)
+        return
+    key = qry.data.split(":", 1)[1]
+    provider = next((name for k, name in DEFAULT_METHODS if k == key and k not in CRYPTO_KEYS), None)
+    if not provider:
+        await qry.answer("وسيلة غير متاحة", show_alert=True)
+        return
+    context.user_data["ps:refpayout"] = {"stage": 2, "provider": provider}
+    await swap(qry, elite_card("بيانات صاحب المحفظة", provider,
+        [elite_stat("الخطوة", "2 من 3", "◆")],
+        ["أرسل الاسم المسجل لدى مزود المحفظة."],
+        "LAMHAH ACADEMY • PAYOUT SETTINGS"), None)
+
 
 async def ps_refpayout(update, context, payload):
     msg=update.message; text=(msg.text or "").strip(); stage=int(payload.get("stage",1))
@@ -3397,13 +3537,70 @@ async def academy_chat_start(update: Update, context: ContextTypes.DEFAULT_TYPE)
     for m in reversed(msgs):
         who="أنت" if m["sender_role"]=="user" else "الإدارة"
         lines.append(f"{who} · {m['created_at']}\n{m['body']}")
-    lines.append("\nأرسل رسالتك الآن، وستصل مباشرة إلى فريق الإدارة. أرسل «إنهاء المحادثة» للخروج مع حفظ السجل.")
-    await update.message.reply_text("\n\n".join(lines))
+    lines.append("\nأرسل رسالتك الآن، وستصل مباشرة إلى فريق الإدارة. يمكنك إنهاء المحادثة من الزر أدناه.")
+    kb = InlineKeyboardMarkup([[InlineKeyboardButton("🔴 إنهاء المحادثة", callback_data=f"chatend:{thread['id']}")]])
+    await update.message.reply_text("\n\n".join(lines), reply_markup=kb)
+
+async def academy_chat_end_confirm_cb(update: Update, context: ContextTypes.DEFAULT_TYPE):
+    qry = update.callback_query
+    await qry.answer()
+    try:
+        tid = int(qry.data.split(":")[1])
+    except (ValueError, IndexError):
+        return
+    s = get_student(qry.from_user.id)
+    thread = q("SELECT * FROM academy_chat_threads WHERE id=? AND status='open'", (tid,), "one")
+    if not s or not thread or int(thread["student_id"]) != int(s["id"]):
+        await qry.answer("المحادثة غير متاحة", show_alert=True)
+        return
+    kb = InlineKeyboardMarkup([[InlineKeyboardButton("✅ نعم، إنهاء المحادثة", callback_data=f"chatendyes:{tid}")],
+                               [InlineKeyboardButton("↩️ العودة للمحادثة", callback_data=f"chatback:{tid}")]])
+    await swap(qry, "💬 محادثة الإدارة\n\nهل تريد إنهاء هذه المحادثة؟ سيظل سجل الرسائل محفوظاً ويمكنك بدء محادثة جديدة لاحقاً.", kb)
+
+
+async def academy_chat_end_cb(update: Update, context: ContextTypes.DEFAULT_TYPE):
+    qry = update.callback_query
+    await qry.answer()
+    try:
+        tid = int(qry.data.split(":")[1])
+    except (ValueError, IndexError):
+        return
+    s = get_student(qry.from_user.id)
+    thread = q("SELECT * FROM academy_chat_threads WHERE id=? AND status='open'", (tid,), "one")
+    if not s or not thread or int(thread["student_id"]) != int(s["id"]):
+        await qry.answer("المحادثة غير متاحة", show_alert=True)
+        return
+    q("UPDATE academy_chat_threads SET status='closed',updated_at=? WHERE id=? AND status='open'", (now(), tid))
+    payload = context.user_data.get("ps:academy_chat") or {}
+    if int(payload.get("thread_id", 0)) == tid:
+        context.user_data.pop("ps:academy_chat", None)
+    await swap(qry, "🔒 تم إنهاء المحادثة بنجاح.\n\nحُفظ سجل المحادثة، ويمكنك العودة لفتح محادثة جديدة عند الحاجة.", None)
+
+
+async def academy_chat_back_cb(update: Update, context: ContextTypes.DEFAULT_TYPE):
+    qry = update.callback_query
+    await qry.answer()
+    try:
+        tid = int(qry.data.split(":")[1])
+    except (ValueError, IndexError):
+        return
+    s = get_student(qry.from_user.id)
+    thread = q("SELECT * FROM academy_chat_threads WHERE id=? AND status='open'", (tid,), "one")
+    if not s or not thread or int(thread["student_id"]) != int(s["id"]):
+        await qry.answer("المحادثة غير متاحة", show_alert=True)
+        return
+    context.user_data["ps:academy_chat"] = {"thread_id": tid}
+    await swap(qry, f"💬 محادثة الإدارة · #{tid}\n\nالمحادثة مفتوحة. أرسل رسالتك في رسالة جديدة.",
+               InlineKeyboardMarkup([[InlineKeyboardButton("🔴 إنهاء المحادثة", callback_data=f"chatend:{tid}")]]))
+
 
 async def ps_academy_chat(update, context, payload):
     text=(update.message.text or "").strip(); tid=int(payload.get("thread_id",0))
     if text in ("إنهاء المحادثة","انهاء المحادثة","/cancel"):
-        context.user_data.pop("ps:academy_chat",None); await update.message.reply_text("تم إغلاق شاشة المحادثة، وسجل الرسائل محفوظ. يمكنك العودة إليها من زر محادثة الإدارة."); return
+        kb = InlineKeyboardMarkup([[InlineKeyboardButton("نعم، إنهاء المحادثة", callback_data=f"chatend:{tid}")],
+                                   [InlineKeyboardButton("العودة للمحادثة", callback_data=f"chatback:{tid}")]])
+        await update.message.reply_text("هل تريد إنهاء هذه المحادثة؟ سيبقى سجل الرسائل محفوظاً.", reply_markup=kb)
+        return
     if not text: await update.message.reply_text("أرسل رسالة نصية واضحة."); return
     thread=q("SELECT * FROM academy_chat_threads WHERE id=? AND status='open'",(tid,),"one")
     if not thread: context.user_data.pop("ps:academy_chat",None); await update.message.reply_text("المحادثة غير متاحة؛ افتح محادثة جديدة."); return
@@ -4356,12 +4553,35 @@ async def ps_asub(update, context, aid):
 
 # ------------------------- مساعد لمحة (محادثة) -------------------------
 async def ai_start(update: Update, context: ContextTypes.DEFAULT_TYPE):
+    if AI_BASE and AI_KEY:
+        intro = "🤖 أهلاً بك في مساعد لمحة الذكي. خدمة الذكاء الاصطناعي الخارجية مهيأة حالياً."
+    else:
+        intro = ("🤖 أهلاً بك في مساعد لمحة.\n"
+                 "خدمة الذكاء الاصطناعي الخارجية غير مفعّلة حالياً؛ سأستخدم البحث المحلي في محتوى الأكاديمية "
+                 "ولا أدّعي أنني متصل بنموذج ذكاء اصطناعي.")
+    kb = InlineKeyboardMarkup([[InlineKeyboardButton("❌ إنهاء المساعد", callback_data="aiend")],
+                               [InlineKeyboardButton("🏠 القائمة الرئيسية", callback_data="aihome")]])
     await update.message.reply_text(
-        "🤖 أهلاً! أنا مساعد لمحة الذكي.\n"
-        "اسألني عن الدورات والمقررات وطريقة التعلم في الأكاديمية.\n"
-        "أمثلة: «ما الدورات المتاحة في البرمجة؟» / «كيف أحصل على الشهادة؟»\n\n"
-        "اكتب سؤالك 👇 (اكتب «إنهاء» للخروج)")
+        intro + "\n\nاسأل عن الدورات والمقررات وطريقة التعلم في الأكاديمية.\n"
+        "اكتب سؤالك 👇",
+        reply_markup=kb)
     return AI_CHAT
+
+
+async def ai_end_cb(update: Update, context: ContextTypes.DEFAULT_TYPE):
+    qry = update.callback_query
+    await qry.answer()
+    await swap(qry, "👋 تم إنهاء جلسة مساعد لمحة. يمكنك العودة إليه متى شئت.", None)
+    return ConversationHandler.END
+
+
+async def ai_home_cb(update: Update, context: ContextTypes.DEFAULT_TYPE):
+    qry = update.callback_query
+    await qry.answer()
+    context.user_data.pop("ai_history", None)
+    await swap(qry, "🏠 تم إنهاء جلسة المساعد. استخدم القائمة الرئيسية أسفل المحادثة.",
+               None)
+    return ConversationHandler.END
 
 
 async def ai_chat_step(update: Update, context: ContextTypes.DEFAULT_TYPE):
@@ -4371,7 +4591,7 @@ async def ai_chat_step(update: Update, context: ContextTypes.DEFAULT_TYPE):
                                         reply_markup=student_kb("ar", role_of(update.effective_user.id)))
         return ConversationHandler.END
     await update.message.chat.send_action("typing")
-    answer = ai_answer(text)
+    answer = await asyncio.to_thread(ai_answer, text)
     await send_long(update.message, update.effective_user.id, answer)
     return AI_CHAT
 # =====================================================================
@@ -10734,7 +10954,9 @@ def build_conversations(persist):
         persist))
     convs.append(_conv("ai_chat",
         [MessageHandler(filters.Regex(btn_re("ai")), ai_start)],
-        {AI_CHAT: [MessageHandler(filters.TEXT & ~filters.COMMAND, ai_chat_step)]},
+        {AI_CHAT: [CallbackQueryHandler(ai_end_cb, pattern=r"^aiend$"),
+                   CallbackQueryHandler(ai_home_cb, pattern=r"^aihome$"),
+                   MessageHandler(filters.TEXT & ~filters.COMMAND, ai_chat_step)]},
         persist))
     return convs
 
@@ -11652,7 +11874,8 @@ ROUTES = [
     ("v12certlist", v12_certificate_requests_cb), ("v12cert:", v12_certificate_review_cb),
     ("v12certautotoggle", v12_certificate_auto_toggle_cb),
     ("v12payout", v12_payout_start_cb), ("v12wdstart", v12_withdraw_start_cb),
-    ("refpayout", refpayout_start_cb), ("adchat:", admin_chat_open_cb),
+    ("chatendyes:", academy_chat_end_cb), ("chatend:", academy_chat_end_confirm_cb),
+    ("aiend", ai_end_cb), ("aihome", ai_home_cb), ("chatback:", academy_chat_back_cb), ("rpprov:", refpayout_provider_cb), ("refpayout", refpayout_start_cb), ("adchat:", admin_chat_open_cb),
     ("attlive:", attlive_cb),
     ("insauto:", insauto_cb),
     ("certreissue:", certreissue_cb), ("certsend:", certsend_cb),
@@ -11688,7 +11911,7 @@ ROUTES = [
     ("planf:", planf_cb), ("planc:", planc_cb), ("subsplan:", subsplan_cb),
     ("subext:", subext_cb), ("subx:", subx_cb), ("subv:", subv_cb), ("subsu", subsu_cb),
     ("wdstart", wdstart_cb), ("wdlist", wdlist_cb), ("wd:", wd_cb),
-    ("certdl:", certdl_cb), ("certm", certm_cb), ("certv", certv_cb),
+    ("certreq:", certificate_request_student_cb), ("certlist", my_certificates_cb), ("certdl:", certdl_cb), ("certm", certm_cb), ("certv", certv_cb),
     ("insap:", insap_cb), ("insrev:", insrev_cb), ("icrs:", icrs_cb), ("crstu:", crstu_cb),
     ("attrep:", attrep_cb), ("attc:", attc_cb),
     ("stusearch", stusearch_cb), ("admstu:refresh", admstu_cb),
