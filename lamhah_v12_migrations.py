@@ -152,6 +152,20 @@ def apply_migrations(db_path: str) -> list[str]:
             con.execute("INSERT INTO schema_migrations(version,applied_at) VALUES(?,?)", (version, stamp))
             con.commit()
             applied_now.append(version)
+        # V12.3 fixes certificate requests: the workflow stores an optional
+        # final-exam grade. Run after base migrations so fresh databases are
+        # covered too. This is additive and preserves every existing request.
+        cert_req_tables = {r[0] for r in con.execute("SELECT name FROM sqlite_master WHERE type='table'")}
+        if "certificate_requests" in cert_req_tables:
+            cert_req_cols = {r[1] for r in con.execute("PRAGMA table_info(certificate_requests)")}
+            if "grade" not in cert_req_cols:
+                con.execute("ALTER TABLE certificate_requests ADD COLUMN grade REAL")
+                con.commit()
+        if not con.execute("SELECT 1 FROM schema_migrations WHERE version='12.3.0'").fetchone():
+            stamp = datetime.now(timezone.utc).isoformat(timespec="seconds")
+            con.execute("INSERT INTO schema_migrations(version,applied_at) VALUES('12.3.0',?)", (stamp,))
+            con.commit()
+            applied_now.append("12.3.0")
         check = con.execute("PRAGMA integrity_check").fetchone()[0]
         if check != "ok":
             raise sqlite3.DatabaseError("integrity_check failed: " + str(check))

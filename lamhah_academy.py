@@ -40,7 +40,7 @@ from telegram.ext import (Defaults, Application, CommandHandler, MessageHandler,
 
 # ---------------------------------------------------------------------
 # إصدار لمحة 11 — حذف آمن للدورات والطلاب مع نسخ SQLite احتياطية مفحوصة
-VERSION = "12.3.0"
+VERSION = "12.4.0"
 # الإعدادات العامة (متغيرات البيئة)
 # ---------------------------------------------------------------------
 TOKEN = (os.getenv("BOT_TOKEN") or "").strip().replace("\r", "").replace("\n", "")
@@ -2298,42 +2298,72 @@ async def certificate_request_student_cb(update: Update, context: ContextTypes.D
     await qry.answer()
     s = get_student(qry.from_user.id)
     try:
-        cid = int(qry.data.split(":")[1])
+        cid = int((qry.data or "").split(":", 1)[1])
     except (ValueError, IndexError):
-        await qry.answer("طلب غير صالح", show_alert=True)
+        await swap(qry, elite_card("تعذر تنفيذ الطلب", "زر غير صالح أو منتهي الصلاحية.", [], [], "LAMHAH CERTIFICATES"))
         return
     course = course_by_id(cid)
     if not s or not course or not is_enrolled(s["id"], cid):
-        await qry.answer("لا يمكن التحقق من الالتحاق بالدورة", show_alert=True)
+        await swap(qry, elite_card("تعذر إصدار الشهادة", "تأكد من تسجيلك في الدورة بالحساب نفسه.", [], [], "LAMHAH CERTIFICATES"))
         return
     done, total, pct = course_progress(s["id"], cid)
-    if total <= 0 or done != total or pct != 100:
-        await qry.answer("أكمل جميع دروس الدورة أولاً", show_alert=True)
+    if total <= 0 or done < total or pct < 100:
+        await swap(qry, elite_card("الدورة لم تكتمل بعد", "أكمل جميع الدروس المطلوبة أولاً.",
+            [elite_stat("التقدم", f"{pct}%", "◷"), elite_stat("الدروس المكتملة", f"{done}/{total}", "▤")], [], "LAMHAH CERTIFICATES"))
         return
     if not int(course["cert_enabled"] or 0):
-        await qry.answer("إصدار الشهادة غير مفعّل لهذه الدورة", show_alert=True)
+        await swap(qry, elite_card("الشهادة غير مفعّلة", "إصدار الشهادة لهذه الدورة غير مفعّل حالياً. تواصل مع الإدارة.", [], [], "LAMHAH CERTIFICATES"))
         return
     student, eligible_course, grade = _certificate_eligibility(s["id"], cid)
     if not student:
-        await qry.answer("قد تكون هناك متطلبات إضافية، مثل اجتياز الاختبار النهائي", show_alert=True)
+        await swap(qry, elite_card("متطلب إضافي مطلوب", "قد تتطلب هذه الدورة اجتياز الاختبار النهائي قبل طلب الشهادة.", [], [], "LAMHAH CERTIFICATES"))
         return
     existing = q("SELECT * FROM certificates WHERE telegram_id=? AND course_id=? AND kind='completion' AND status='active' ORDER BY id DESC LIMIT 1",
                  (s["telegram_id"], cid), "one")
     if existing:
-        await qry.answer("الشهادة صادرة بالفعل", show_alert=True)
-        await swap(qry, f"🏆 شهادة الدورة «{course['title']}» صادرة بالفعل.\nرقم الشهادة: {existing['code']}",
-                   InlineKeyboardMarkup([[InlineKeyboardButton("📜 شهاداتي", callback_data="certlist")]]))
+        await swap(qry, elite_card("شهادتك جاهزة", course["title"],
+            [elite_stat("رقم الشهادة", existing["code"], "🔑"), elite_stat("الحالة", "صادرة", "✓")],
+            ["يمكنك فتح قسم شهاداتي لعرض الشهادة أو تنزيلها."], "LAMHAH CERTIFICATES"),
+            InlineKeyboardMarkup([[InlineKeyboardButton("📜 شهاداتي", callback_data="certlist")]]))
         return
     pending = q("SELECT id FROM certificate_requests WHERE student_id=? AND course_id=? AND status='pending' ORDER BY id DESC LIMIT 1",
                 (s["id"], cid), "one")
     if pending:
-        await qry.answer("طلبك قيد المراجعة بالفعل", show_alert=True)
+        await swap(qry, elite_card("طلبك قيد المراجعة", course["title"],
+            [elite_stat("رقم الطلب", f"#{pending['id']}", "◆"), elite_stat("الحالة", "بانتظار الإدارة", "◷")],
+            ["لا تحتاج إلى إرسال طلب آخر. سنبلغك فور اعتماد الشهادة."], "LAMHAH CERTIFICATES"))
         return
-    await maybe_issue_certificate(context.bot, s["id"], cid, bot_username(context))
-    await swap(qry, elite_card("طلب الشهادة", course["title"],
-        [elite_stat("الإنجاز", "100%", "✓"), elite_stat("الحالة", "تم إرسال الطلب للمراجعة", "◷")],
-        ["تم استلام طلبك بنجاح. ستصلك رسالة عند اعتماد الشهادة."],
-        "LAMHAH ACADEMY • CERTIFICATE SERVICE"),
+    try:
+        with tx() as con:
+            cur = con.execute("""INSERT INTO certificate_requests(student_id,course_id,instructor_id,course_title_snapshot,
+                grade,completed_at,status,requested_at) VALUES(?,?,?,?,?,?,'pending',?)""",
+                (s["id"], cid, course["instructor_id"], course["title"], grade, now(), now()))
+            request_id = cur.lastrowid
+    except Exception as exc:
+        log.exception("certificate request insert failed: student=%s course=%s", s["id"], cid)
+        await swap(qry, elite_card("تعذر تسجيل طلب الشهادة", "حدث خلل في قاعدة البيانات ولم يتم إرسال الطلب. أبلغ الإدارة برقم الدورة.",
+            [elite_stat("الدورة", course["title"][:40], "📚"), elite_stat("رمز الدورة", cid, "#")],
+            ["لم يتم إنشاء شهادة مكررة أو تغيير بياناتك."], "LAMHAH CERTIFICATES"))
+        return
+    _v12_audit(s["telegram_id"], "certificate_requested", "certificate_request", request_id)
+    if get_setting("v12_auto_approve_certificates", "0") == "1":
+        cert, state = _issue_certificate_from_request(request_id, ADMIN_ID)
+        if cert:
+            await _deliver_v12_certificate(context.bot, student, cert, bot_username(context))
+            await swap(qry, elite_card("تم إصدار شهادتك", course["title"],
+                [elite_stat("رقم الشهادة", cert["code"], "🔑"), elite_stat("الحالة", "صادرة", "✓")],
+                ["تم اعتماد الشهادة وإرسال ملف PDF إلى محادثتك."], "LAMHAH CERTIFICATES"),
+                InlineKeyboardMarkup([[InlineKeyboardButton("📜 شهاداتي", callback_data="certlist")]]))
+            return
+    else:
+        kb = InlineKeyboardMarkup([[InlineKeyboardButton("✅ اعتماد وإصدار", callback_data=f"v12cert:{request_id}:ok"),
+                                    InlineKeyboardButton("❌ رفض الطلب", callback_data=f"v12cert:{request_id}:no")]])
+        await notify_staff(context.bot, f"🎓 طلب شهادة جديد #{request_id}\nالطالب: {s['full_name']}\nالدورة: {course['title']}", kb, key="certs")
+    await swap(qry, elite_card("تم استلام طلب الشهادة", course["title"],
+        [elite_stat("نسبة الإنجاز", "100%", "✓"), elite_stat("رقم الطلب", f"#{request_id}", "◆"),
+         elite_stat("الحالة", "قيد مراجعة الإدارة", "◷")],
+        ["وصل طلبك بنجاح إلى إدارة الأكاديمية.", "ستصلك الشهادة بصيغة PDF فور اعتمادها."],
+        "LAMHAH CERTIFICATES • REQUEST RECEIVED"),
         InlineKeyboardMarkup([[InlineKeyboardButton("📜 شهاداتي وطلباتي", callback_data="certlist")]]))
 
 
@@ -3685,11 +3715,39 @@ async def subs_view(update: Update, context: ContextTypes.DEFAULT_TYPE):
     kb=[]
     for p in plans:
         included=q("SELECT COUNT(*) AS c FROM courses WHERE sub_tier>0 AND sub_tier<=? AND is_published=1 AND approval='approved'",(p["tier"],),"one")["c"]
-        label=f"{p['name']} · {money(p['price']) if p['price'] else 'مجانية'} · {p['duration_days']} يوم · {included} دورة"
-        kb.append([InlineKeyboardButton(label[:60],callback_data=f"subsplan:{p['id']}")])
-    card=elite_card("مركز العضويات", "اشتراك واضح ومزايا قابلة للقياس", facts, lines,
+        label=f"✦ {p['name']} · {money(p['price']) if p['price'] else 'مجانية'} · {p['duration_days']} يوم"
+        kb.append([InlineKeyboardButton(label[:60],callback_data=f"subspreview:{p['id']}")])
+    card=elite_card("مركز العضويات", "اختر العضوية التي تناسب مسارك التعليمي", facts, lines,
                     "LAMHAH ELITE  •  MEMBERSHIP CENTER")
     await update.message.reply_text(card,reply_markup=InlineKeyboardMarkup(kb) if kb else None)
+
+
+async def subspreview_cb(update: Update, context: ContextTypes.DEFAULT_TYPE):
+    qry = update.callback_query
+    await qry.answer()
+    s = get_student(qry.from_user.id)
+    try:
+        pid = int(qry.data.split(":", 1)[1])
+    except Exception:
+        await qry.message.reply_text("تعذر تحديد العضوية المطلوبة."); return
+    plan = q("SELECT * FROM sub_plans WHERE id=? AND enabled=1", (pid,), "one")
+    if not s or not plan:
+        await swap(qry, elite_card("العضوية غير متاحة", "قد تكون الخطة أوقفتها الإدارة أو انتهت صلاحيتها.", [], [], "LAMHAH MEMBERSHIP")); return
+    included = q("SELECT COUNT(*) AS c FROM courses WHERE sub_tier>0 AND sub_tier<=? AND is_published=1 AND approval='approved'", (plan["tier"],), "one")["c"]
+    current = active_sub(s["id"])
+    facts = [elite_stat("السعر", "مجانية" if not plan["price"] else money(plan["price"]), "◇"),
+             elite_stat("المدة", f"{plan['duration_days']} يوم", "◷"),
+             elite_stat("الفئة", plan["tier"], "◆"),
+             elite_stat("الدورات المشمولة", included, "📚"),
+             elite_stat("حالة حسابك", "لديك عضوية نشطة" if current else "لا توجد عضوية نشطة", "✦")]
+    card = elite_card(plan["name"], "تفاصيل العضوية ومزاياها", facts,
+        [plan["description"] or "مزايا تعليمية للوصول إلى الدورات المشمولة.",
+         "تُفعّل العضوية المجانية فوراً، أما العضويات المدفوعة فتُرسل للإدارة بعد رفع إثبات الدفع ومراجعته."],
+        "LAMHAH MEMBERSHIP • PLAN DETAILS")
+    kb = InlineKeyboardMarkup([[InlineKeyboardButton("⭐ طلب هذه العضوية", callback_data=f"subsplan:{pid}")],
+                               [InlineKeyboardButton("↩️ جميع العضويات", callback_data="subsback")]])
+    await swap(qry, card, kb)
+
 
 async def subsplan_cb(update: Update, context: ContextTypes.DEFAULT_TYPE):
     qry = update.callback_query
@@ -3954,67 +4012,123 @@ async def support_view(update: Update, context: ContextTypes.DEFAULT_TYPE):
         return
     s = get_student(update.effective_user.id)
     rows = q("SELECT * FROM tickets WHERE student_id=? ORDER BY id DESC LIMIT 10", (s["id"],), "all")
-    kb = [[InlineKeyboardButton("🎫 تذكرة جديدة", callback_data="tktnew")]]
+    kb = [[InlineKeyboardButton("✦ إنشاء تذكرة دعم جديدة", callback_data="tktnew")]]
     for t in rows:
         icon = "🟢" if t["status"] == "open" else "⚪"
-        kb.append([InlineKeyboardButton(f"{icon} #{t['id']} {t['subject'][:26]}", callback_data=f"tkv:{t['id']}")])
+        kb.append([InlineKeyboardButton(f"{icon} التذكرة #{t['id']} · {t['subject'][:24]}", callback_data=f"tkv:{t['id']}")])
     support = get_setting("support_handle", str(ADMIN_ID))
-    extra = f"\nللتواصل المباشر مع الإدارة: @{support}" if not support.isdigit() else ""
-    await update.message.reply_text(
-        "☎️ مركز الدعم الفني\n\nافتح تذكرة وسيتابعها فريق الأكاديمية.\n" + extra,
-        reply_markup=InlineKeyboardMarkup(kb))
+    extra = f"\n\nللتواصل المباشر: @{support}" if support and not support.isdigit() else ""
+    card = elite_card("مركز لمحة للدعم", "نحن هنا لمساعدتك في رحلتك التعليمية",
+        [elite_stat("الخدمة", "دعم فني ومتابعة", "✦"),
+         elite_stat("تذاكرك السابقة", len(rows), "🎫"),
+         elite_stat("المتابعة", "محادثة محفوظة مع الفريق", "◷")],
+        ["اختر نوع المساعدة من البطاقات، ثم اكتب تفاصيل المشكلة فقط.",
+         "يمكنك متابعة حالة كل تذكرة والرد عليها من هذا المركز." + extra],
+        "LAMHAH ACADEMY • STUDENT CARE")
+    await update.message.reply_text(card, reply_markup=InlineKeyboardMarkup(kb))
+
+
+TICKET_CATEGORIES = [
+    ("🔐 تسجيل الدخول والحساب", "مشكلة في تسجيل الدخول"),
+    ("📚 الدورات والدروس", "مشكلة في الدورات والدروس"),
+    ("🎓 الشهادات", "مشكلة في الشهادات"),
+    ("💳 المحفظة والمدفوعات", "مشكلة في المحفظة والمدفوعات"),
+    ("⚙️ مشكلة تقنية", "مشكلة تقنية"),
+    ("💬 استفسار عام", "استفسار عام"),
+]
 
 
 async def tktnew_cb(update: Update, context: ContextTypes.DEFAULT_TYPE):
     qry = update.callback_query
     await qry.answer()
-    context.user_data["ps:tkt_new"] = {"stage": 1}
-    await qry.message.reply_text("🎫 اكتب موضوع المشكلة باختصار:")
+    rows = []
+    for i in range(0, len(TICKET_CATEGORIES), 2):
+        rows.append([InlineKeyboardButton(TICKET_CATEGORIES[j][0], callback_data=f"tktcat:{j}")
+                     for j in range(i, min(i + 2, len(TICKET_CATEGORIES)))])
+    rows.append([InlineKeyboardButton("✖️ إلغاء", callback_data="tktcancel")])
+    card = elite_card("ما نوع المساعدة التي تحتاجها؟", "اختر القسم المناسب لطلبك",
+        [elite_stat("الخطوة", "01 / 03", "◆")],
+        ["سنوجّه طلبك إلى الفريق المختص مباشرة.", "لا حاجة لكتابة عنوان منفصل؛ اختر النوع ثم اشرح المشكلة باختصار."],
+        "LAMHAH SUPPORT • NEW TICKET")
+    await swap(qry, card, InlineKeyboardMarkup(rows))
 
 
-TICKET_CATEGORIES = ["مشكلة تقنية", "دورة ومحتوى", "دفع واشتراك", "شهادات", "أخرى"]
+async def tktcat_cb(update: Update, context: ContextTypes.DEFAULT_TYPE):
+    qry = update.callback_query
+    await qry.answer()
+    try:
+        idx = int(qry.data.split(":", 1)[1])
+        label = TICKET_CATEGORIES[idx][1]
+    except (ValueError, IndexError):
+        await qry.message.reply_text("تعذر تحديد نوع المشكلة. ابدأ تذكرة جديدة.")
+        return
+    if not get_student(qry.from_user.id):
+        await qry.answer("سجّل الدخول أولاً", show_alert=True)
+        return
+    context.user_data["ps:tkt_new"] = {"stage": 1, "category": label}
+    card = elite_card("تفاصيل طلبك", label,
+        [elite_stat("الخطوة", "02 / 03", "◆"), elite_stat("القسم", label, "✦")],
+        ["اكتب وصفاً مختصراً لما حدث، وسيتولى فريق لمحة متابعة الطلب.",
+         "يمكنك إرسال صورة أو ملف بعد فتح التذكرة."],
+        "LAMHAH SUPPORT • DETAILS")
+    await swap(qry, card, InlineKeyboardMarkup([[InlineKeyboardButton("✖️ إلغاء", callback_data="tktcancel")]]))
+
+
+async def tktcancel_cb(update: Update, context: ContextTypes.DEFAULT_TYPE):
+    qry = update.callback_query
+    await qry.answer("تم إلغاء العملية")
+    context.user_data.pop("ps:tkt_new", None)
+    context.user_data.pop("tkt_draft", None)
+    await swap(qry, elite_card("تم الإلغاء", "لم يتم إرسال أي تذكرة.", [], [], "LAMHAH SUPPORT"),
+               InlineKeyboardMarkup([[InlineKeyboardButton("☎️ العودة للدعم", callback_data="noop")]]))
 
 
 async def ps_tkt_new(update, context, payload):
     text = (update.message.text or "").strip()
-    if payload["stage"] == 1:
-        if len(text) < 3:
-            await update.message.reply_text("اكتب موضوعاً أوضح:")
-            return
-        context.user_data["ps:tkt_new"] = {"stage": 2, "subject": text}
-        opts = " | ".join(f"{i + 1}) {c}" for i, c in enumerate(TICKET_CATEGORIES))
-        await update.message.reply_text(f"اختر نوع المشكلة بإرسال رقمها:\n{opts}")
+    if payload.get("stage") != 1 or len(text) < 5:
+        await update.message.reply_text("اكتب تفاصيل أوضح (5 أحرف على الأقل)، أو اضغط إلغاء من البطاقة.")
         return
-    if payload["stage"] == 2:
-        idx = None
-        if text.isdigit() and 1 <= int(text) <= len(TICKET_CATEGORIES):
-            idx = int(text) - 1
-        else:
-            for i, c in enumerate(TICKET_CATEGORIES):
-                if text == c:
-                    idx = i
-        if idx is None:
-            await update.message.reply_text("أرسل رقم النوع من القائمة (1-5):")
-            return
-        context.user_data["ps:tkt_new"] = {"stage": 3, "subject": payload["subject"],
-                                           "category": TICKET_CATEGORIES[idx]}
-        await update.message.reply_text("الآن اكتب تفاصيل المشكلة بالكامل في رسالة واحدة (يمكنك إرفاق صورة بعدها):")
+    category = payload.get("category", "استفسار عام")
+    context.user_data["ps:tkt_new"] = {"stage": 2, "category": category, "details": text[:2500]}
+    card = elite_card("مراجعة طلب الدعم", "تأكد من التفاصيل قبل الإرسال",
+        [elite_stat("نوع الطلب", category, "✦"), elite_stat("الحالة", "جاهز للإرسال", "◷")],
+        ["تفاصيل الطلب:", text[:1800], "سيتم إنشاء رقم تذكرة وإشعار فريق الدعم فور التأكيد."],
+        "LAMHAH SUPPORT • REVIEW")
+    kb = InlineKeyboardMarkup([[InlineKeyboardButton("✅ إرسال المذكرة", callback_data="tktcreate"),
+                                InlineKeyboardButton("✖️ إلغاء", callback_data="tktcancel")]])
+    await update.message.reply_text(card, reply_markup=kb)
+
+
+async def tktcreate_cb(update: Update, context: ContextTypes.DEFAULT_TYPE):
+    qry = update.callback_query
+    await qry.answer()
+    draft = context.user_data.get("ps:tkt_new") or {}
+    if draft.get("stage") != 2:
+        await qry.answer("انتهت صلاحية النموذج؛ ابدأ تذكرة جديدة", show_alert=True)
         return
-    context.user_data.pop("ps:tkt_new", None)
-    s = get_student(update.effective_user.id)
+    student = get_student(qry.from_user.id)
+    if not student:
+        await qry.answer("تعذر التحقق من حسابك", show_alert=True)
+        return
+    category = draft.get("category", "استفسار عام")
+    details = draft.get("details", "")
+    subject = category[:120]
     tid = q("""INSERT INTO tickets(student_id,telegram_id,subject,status,created_at,updated_at,category)
         VALUES(?,?,?,'open',?,?,?)""",
-            (s["id"], s["telegram_id"], payload["subject"], now(), now(), payload.get("category", "عام")))
+        (student["id"], student["telegram_id"], subject, now(), now(), category))
     q("""INSERT INTO ticket_msgs(ticket_id,sender_telegram_id,sender_role,text,created_at)
-        VALUES(?,?,?,?,?)""", (tid, s["telegram_id"], "student", text[:3000], now()))
-    q("UPDATE tickets SET category=? WHERE id=?", (payload.get("category", "عام"), tid))
+        VALUES(?,?,?,?,?)""", (tid, student["telegram_id"], "student", details[:3000], now()))
+    context.user_data.pop("ps:tkt_new", None)
     context.user_data["ps:tkt_file"] = {"tid": tid, "pending": None}
-    await update.message.reply_text(
-        f"✅ فُتحت التذكرة #{tid} ({payload.get('category', 'عام')}).\n"
-        "📎 إن أردت إرفاق صورة للمشكلة أرسلها الآن، أو اكتب «تم» للإنهاء.")
-    kb = InlineKeyboardMarkup([[InlineKeyboardButton("📥 فتح المحادثة", callback_data=f"tkta:{tid}")]])
-    await notify_staff(context.bot, f"🎫 تذكرة دعم جديدة #{tid} ({payload.get('category', 'عام')})\n"
-                       f"👤 {s['full_name']}\n📌 {payload['subject']}", kb, key="tickets")
+    kb = InlineKeyboardMarkup([[InlineKeyboardButton("📥 فتح التذكرة", callback_data=f"tkv:{tid}")]])
+    card = elite_card("تم استلام طلبك بنجاح", f"رقم التذكرة #{tid}",
+        [elite_stat("نوع المشكلة", category, "✦"), elite_stat("الحالة", "قيد المتابعة", "◷"),
+         elite_stat("تاريخ الإرسال", now(), "▦")],
+        ["وصلت مذكرتك إلى فريق أكاديمية لمحة.", "سيظهر رد الفريق داخل سجل التذكرة."],
+        "LAMHAH SUPPORT • TICKET RECEIVED")
+    await swap(qry, card, kb)
+    staff_kb = InlineKeyboardMarkup([[InlineKeyboardButton("📥 فتح التذكرة", callback_data=f"tkta:{tid}")]])
+    await notify_staff(context.bot, f"🎫 تذكرة دعم جديدة #{tid}\nالطالب: {student['full_name']}\nالنوع: {category}\n\n{details[:1000]}", staff_kb, key="tickets")
 
 
 async def tkv_cb(update: Update, context: ContextTypes.DEFAULT_TYPE):
@@ -7904,33 +8018,128 @@ async def ps_rate(update, context, payload):
 async def admin_subs(update: Update, context: ContextTypes.DEFAULT_TYPE):
     if not is_admin(update.effective_user.id):
         return
-    plans = q("SELECT * FROM sub_plans ORDER BY tier", fetch="all")
-    lines = ["💼 إدارة الاشتراكات", ""]
-    kb = []
+    plans = q("SELECT * FROM sub_plans ORDER BY tier,id", fetch="all")
+    active_count = q("SELECT COUNT(*) AS c FROM subscriptions WHERE status='active' AND expires_at>?", (now(),), "one")["c"]
+    pending_count = q("SELECT COUNT(*) AS c FROM payment_requests WHERE kind='subscription' AND status='pending'", fetch="one")["c"]
+    facts = [elite_stat("الخطط", len(plans), "✦"), elite_stat("العضويات النشطة", active_count, "👥"),
+             elite_stat("طلبات الدفع المعلقة", pending_count, "◷")]
+    rows = []
     for p in plans:
-        state = "🟢" if p["enabled"] else "⚪"
-        lines.append(f"{state} [{p['id']}] {p['name']} — فئة {p['tier']} — "
-                     f"{'مجانية' if not p['price'] else money(p['price'])} / {p['duration_days']} يوم")
-        kb.append([InlineKeyboardButton(f"💰 سعر {p['name'][:14]}", callback_data=f"planf:{p['id']}:price"),
-                   InlineKeyboardButton("⏳ المدة", callback_data=f"planf:{p['id']}:days")])
-        kb.append([InlineKeyboardButton("🟢 تفعيل" if not p["enabled"] else "⚪ تعطيل",
-                                        callback_data=f"planc:{p['id']}")])
-    n_active = q("SELECT COUNT(*) AS c FROM subscriptions WHERE status='active' AND expires_at>?",
-                 (now(),), "one")["c"]
-    lines += ["", f"👥 اشتراكات نشطة حالياً: {n_active}"]
-    kb.append([InlineKeyboardButton("👥 قائمة المشتركين", callback_data="subsu")])
-    await update.message.reply_text("\n".join(lines), reply_markup=InlineKeyboardMarkup(kb))
+        state = "🟢 مفعّلة" if p["enabled"] else "⚪ متوقفة"
+        rows.append([InlineKeyboardButton(f"{state} · {p['name'][:22]}", callback_data=f"planview:{p['id']}")])
+    rows.extend([[InlineKeyboardButton("➕ إنشاء عضوية جديدة", callback_data="plannew")],
+                 [InlineKeyboardButton("📥 طلبات الاشتراك المدفوعة", callback_data="subpay")],
+                 [InlineKeyboardButton("👥 إدارة المشتركين", callback_data="subsu")]])
+    card = elite_card("إدارة العضويات والاشتراكات", "تحكم كامل في الخطط والوصول وطلبات الطلاب",
+        facts, ["من بطاقة كل عضوية يمكنك تعديل الاسم والوصف والفئة والسعر والمدة.",
+                "طلبات الاشتراك المدفوعة تُراجع من مركز المدفوعات، ولا تُفعّل قبل اعتماد الإدارة."],
+        "LAMHAH ADMIN • MEMBERSHIP CONTROL")
+    await update.message.reply_text(card, reply_markup=InlineKeyboardMarkup(rows))
+
+
+async def subpay_cb(update: Update, context: ContextTypes.DEFAULT_TYPE):
+    qry = update.callback_query
+    await qry.answer()
+    if not is_admin(qry.from_user.id):
+        await qry.message.reply_text("هذه الصفحة متاحة للإدارة فقط."); return
+    rows = q("SELECT * FROM payment_requests WHERE kind='subscription' AND status='pending' ORDER BY id DESC LIMIT 30", fetch="all")
+    if not rows:
+        await swap(qry, elite_card("طلبات الاشتراك", "لا توجد طلبات دفع معلقة حالياً.",
+            [elite_stat("الحالة", "محدّث", "✓")], [], "LAMHAH ADMIN • SUBSCRIPTIONS"),
+            InlineKeyboardMarkup([[InlineKeyboardButton("↩️ إدارة العضويات", callback_data="subsadmin")]]))
+        return
+    lines = []
+    kb = []
+    for req in rows:
+        student = get_student(req["telegram_id"])
+        plan = q("SELECT name FROM sub_plans WHERE id=?", (req["plan_id"],), "one")
+        amount = money(req["pay_amount"] or req["amount"])
+        lines.append(f"#{req['id']} · {plan['name'] if plan else 'عضوية'}\nالطالب: {student['full_name'] if student else req['telegram_id']}\nالمبلغ: {amount} · {req['method_name'] or '—'}")
+        kb.append([InlineKeyboardButton(f"✅ اعتماد #{req['id']}", callback_data=f"pappr:{req['id']}"),
+                   InlineKeyboardButton(f"❌ رفض #{req['id']}", callback_data=f"prej:{req['id']}")])
+    kb.append([InlineKeyboardButton("↩️ إدارة العضويات", callback_data="subsadmin")])
+    await swap(qry, elite_card("طلبات العضويات المدفوعة", "مراجعة إثباتات الدفع قبل تفعيل الوصول",
+        [elite_stat("طلبات معلقة", len(rows), "◷")], lines, "LAMHAH ADMIN • PAYMENT REVIEW"), InlineKeyboardMarkup(kb))
+
+
+async def plannew_cb(update: Update, context: ContextTypes.DEFAULT_TYPE):
+    qry = update.callback_query
+    await qry.answer()
+    if not is_admin(qry.from_user.id):
+        await qry.answer("للإدارة فقط", show_alert=True); return
+    tier_row = q("SELECT COALESCE(MAX(tier),0) AS t FROM sub_plans", fetch="one")
+    tier = min(3, max(1, int(tier_row["t"] or 0) + 1))
+    pid = q("INSERT INTO sub_plans(name,tier,price,duration_days,description,enabled) VALUES(?,?,0,30,'أضف وصف ومزايا العضوية من لوحة الإدارة.',0)",
+            ("عضوية جديدة", tier))
+    await _show_plan_admin_card(qry, pid)
+
+
+async def _show_plan_admin_card(qry, pid):
+    plan = q("SELECT * FROM sub_plans WHERE id=?", (pid,), "one")
+    if not plan:
+        await swap(qry, "العضوية غير موجودة."); return
+    active = q("SELECT COUNT(*) AS c FROM subscriptions WHERE plan_id=? AND status='active' AND expires_at>?", (pid, now()), "one")["c"]
+    facts = [elite_stat("الفئة", plan["tier"], "◆"),
+             elite_stat("السعر", "مجانية" if not plan["price"] else money(plan["price"]), "◇"),
+             elite_stat("المدة", f"{plan['duration_days']} يوم", "◷"),
+             elite_stat("المشتركون النشطون", active, "👥"),
+             elite_stat("الحالة", "مفعّلة" if plan["enabled"] else "متوقفة", "✦")]
+    card = elite_card(plan["name"], "إعدادات العضوية ومزاياها", facts,
+        [plan["description"] or "لم تتم إضافة وصف بعد.",
+         "تعديل البيانات لا يغيّر اشتراكات الطلاب السابقة أو سجلات الدفع."],
+        "LAMHAH ADMIN • PLAN EDITOR")
+    kb = [[InlineKeyboardButton("✏️ الاسم", callback_data=f"planf:{pid}:name"),
+           InlineKeyboardButton("📝 الوصف والمميزات", callback_data=f"planf:{pid}:description")],
+          [InlineKeyboardButton("💰 السعر", callback_data=f"planf:{pid}:price"),
+           InlineKeyboardButton("⏳ المدة", callback_data=f"planf:{pid}:days")],
+          [InlineKeyboardButton("◆ الفئة", callback_data=f"planf:{pid}:tier"),
+           InlineKeyboardButton("🟢 تفعيل" if not plan["enabled"] else "⚪ إيقاف", callback_data=f"planc:{pid}")],
+          [InlineKeyboardButton("👥 المشتركين", callback_data="subsu"),
+           InlineKeyboardButton("📥 الطلبات", callback_data="subpay")],
+          [InlineKeyboardButton("↩️ كل العضويات", callback_data="subsadmin")]]
+    await swap(qry, card, InlineKeyboardMarkup(kb))
+
+
+async def planview_cb(update: Update, context: ContextTypes.DEFAULT_TYPE):
+    qry = update.callback_query
+    await qry.answer()
+    if not is_admin(qry.from_user.id):
+        await qry.answer("للإدارة فقط", show_alert=True); return
+    try: pid = int(qry.data.split(":")[1])
+    except Exception: return
+    await _show_plan_admin_card(qry, pid)
+
+
+async def subsadmin_cb(update: Update, context: ContextTypes.DEFAULT_TYPE):
+    qry = update.callback_query
+    await qry.answer()
+    if not is_admin(qry.from_user.id): return
+    plans = q("SELECT id,name,enabled FROM sub_plans ORDER BY tier,id", fetch="all")
+    kb = [[InlineKeyboardButton(("🟢 " if p["enabled"] else "⚪ ") + p["name"][:35], callback_data=f"planview:{p['id']}")] for p in plans]
+    kb.extend([[InlineKeyboardButton("➕ إنشاء عضوية", callback_data="plannew")],
+               [InlineKeyboardButton("👥 المشتركين", callback_data="subsu")]])
+    await swap(qry, elite_card("مكتبة العضويات", "إدارة خطط الأكاديمية", [elite_stat("عدد الخطط", len(plans), "✦")], [], "LAMHAH ADMIN"), InlineKeyboardMarkup(kb))
 
 
 async def planf_cb(update: Update, context: ContextTypes.DEFAULT_TYPE):
     qry = update.callback_query
     await qry.answer()
+    if not is_admin(qry.from_user.id):
+        await qry.answer("للإدارة فقط", show_alert=True); return
     _, pid, field = qry.data.split(":")
     context.user_data["ps:plan_edit"] = {"plan": int(pid), "field": field}
-    if field == "price":
-        await qry.message.reply_text("💰 أرسل السعر الجديد بعملة التسعير (0 = مجانية):")
-    else:
-        await qry.message.reply_text("⏳ أرسل مدة الاشتراك بالأيام:")
+    prompts = {
+        "name": "✏️ أرسل الاسم الجديد للعضوية (3 إلى 60 حرفاً):",
+        "description": "📝 أرسل وصف العضوية ومميزاتها في رسالة واحدة (حتى 1200 حرف):",
+        "price": "💰 أرسل السعر الجديد بعملة التسعير (0 = مجانية):",
+        "days": "⏳ أرسل مدة الاشتراك بالأيام (1 إلى 3650):",
+        "tier": "◆ أرسل فئة العضوية من 1 إلى 3:",
+    }
+    if field not in prompts:
+        context.user_data.pop("ps:plan_edit", None)
+        await qry.message.reply_text("حقل التعديل غير معروف.")
+        return
+    await qry.message.reply_text(prompts[field])
 
 
 async def ps_plan_edit(update, context, payload):
@@ -7938,27 +8147,34 @@ async def ps_plan_edit(update, context, payload):
     context.user_data.pop("ps:plan_edit", None)
     plan = q("SELECT * FROM sub_plans WHERE id=?", (payload["plan"],), "one")
     if not plan:
+        await update.message.reply_text("العضوية غير موجودة."); return
+    field = payload["field"]
+    try:
+        if field == "price":
+            value = float(raw)
+            if not math.isfinite(value) or value < 0 or value > 100000000: raise ValueError
+            q("UPDATE sub_plans SET price=? WHERE id=?", (value, plan["id"]))
+        elif field == "days":
+            value = int(raw)
+            if not 1 <= value <= 3650: raise ValueError
+            q("UPDATE sub_plans SET duration_days=? WHERE id=?", (value, plan["id"]))
+        elif field == "name":
+            if not 3 <= len(raw) <= 60: raise ValueError
+            q("UPDATE sub_plans SET name=? WHERE id=?", (raw, plan["id"]))
+        elif field == "description":
+            if not 5 <= len(raw) <= 1200: raise ValueError
+            q("UPDATE sub_plans SET description=? WHERE id=?", (raw, plan["id"]))
+        elif field == "tier":
+            value = int(raw)
+            if value not in (1, 2, 3): raise ValueError
+            q("UPDATE sub_plans SET tier=? WHERE id=?", (value, plan["id"]))
+        else:
+            raise ValueError
+    except (ValueError, TypeError):
+        context.user_data["ps:plan_edit"] = payload
+        await update.message.reply_text("القيمة غير صحيحة. لم يتم حفظ أي تغيير؛ أعد إدخال قيمة صالحة أو أرسل /cancel.")
         return
-    if payload["field"] == "price":
-        try:
-            price = float(raw)
-            if price < 0:
-                raise ValueError
-        except ValueError:
-            await update.message.reply_text("سعر غير صحيح.")
-            return
-        q("UPDATE sub_plans SET price=? WHERE id=?", (price, plan["id"]))
-        await update.message.reply_text(f"✅ سعر «{plan['name']}»: {'مجانية' if not price else money(price)}")
-    else:
-        try:
-            days = int(float(raw))
-            if days < 1 or days > 3650:
-                raise ValueError
-        except ValueError:
-            await update.message.reply_text("مدة غير صحيحة (بالأيام).")
-            return
-        q("UPDATE sub_plans SET duration_days=? WHERE id=?", (days, plan["id"]))
-        await update.message.reply_text(f"✅ مدة «{plan['name']}»: {days} يوم")
+    await update.message.reply_text("✅ تم حفظ إعدادات العضوية بنجاح. اشتراكات الطلاب الحالية لم تتأثر.")
 
 
 async def planc_cb(update: Update, context: ContextTypes.DEFAULT_TYPE):
@@ -7995,6 +8211,8 @@ async def subsu_cb(update: Update, context: ContextTypes.DEFAULT_TYPE):
 async def subv_cb(update: Update, context: ContextTypes.DEFAULT_TYPE):
     qry = update.callback_query
     await qry.answer()
+    if not is_admin(qry.from_user.id):
+        await qry.answer("للإدارة فقط", show_alert=True); return
     sub = q("""SELECT sub.*, s.full_name, p.name AS pname FROM subscriptions sub
              JOIN students s ON s.id=sub.student_id JOIN sub_plans p ON p.id=sub.plan_id
              WHERE sub.id=?""", (int(qry.data.split(":")[1]),), "one")
@@ -8012,6 +8230,8 @@ async def subv_cb(update: Update, context: ContextTypes.DEFAULT_TYPE):
 async def subext_cb(update: Update, context: ContextTypes.DEFAULT_TYPE):
     qry = update.callback_query
     await qry.answer()
+    if not is_admin(qry.from_user.id):
+        await qry.answer("للإدارة فقط", show_alert=True); return
     context.user_data["ps:sub_extend"] = int(qry.data.split(":")[1])
     await qry.message.reply_text("➕ أرسل عدد أيام التمديد:")
 
@@ -11275,7 +11495,7 @@ async def subsback_cb(update: Update, context: ContextTypes.DEFAULT_TYPE):
     qry = update.callback_query
     await qry.answer()
     plans = q("SELECT * FROM sub_plans WHERE enabled=1 ORDER BY tier", fetch="all")
-    kb = [[InlineKeyboardButton(f"{p['name']} — {money(p['price'])}", callback_data=f"subsplan:{p['id']}")]
+    kb = [[InlineKeyboardButton(f"✦ {p['name']} — {money(p['price']) if p['price'] else 'مجانية'}", callback_data=f"subspreview:{p['id']}")]
           for p in plans]
     await swap(qry, "⭐ عضويات الأكاديمية — اختر خطة:",
                InlineKeyboardMarkup(kb) if kb else None)
@@ -11900,7 +12120,8 @@ ROUTES = [
     ("exf:", exam_finish_cb), ("exfc:", exam_finish_confirm_cb), ("excont:", exam_continue_cb), ("exl:", exam_lb_cb), ("exback", exback_cb),
     ("cdel2:", cdel2_cb), ("cdel:", cdel_cb),
     ("tktclose:", tktclose_cb), ("tkta:", tkta_cb), ("tktr:", tktr_cb),
-    ("tkreply:", tkreply_cb), ("tkv:", tkv_cb), ("tkclose:", tkclose_cb), ("tktnew", tktnew_cb),
+    ("tkreply:", tkreply_cb), ("tkv:", tkv_cb), ("tkclose:", tkclose_cb),
+    ("tktcat:", tktcat_cb), ("tktcreate", tktcreate_cb), ("tktcancel", tktcancel_cb), ("tktnew", tktnew_cb),
     ("cappr:", cappr_cb), ("cprice:", cprice_cb), ("ccov:", ccov_cb),
     ("ctier:", ctier_cb), ("cpub:", cpub_cb), ("cnotif:", cnotif_cb),
     ("acrback", acrback_cb), ("acrs:", acrs_cb), ("ales:", ales_cb), ("amod:", amod_cb),
@@ -11908,7 +12129,8 @@ ROUTES = [
     ("mdel2:", module_delete_confirm_cb), ("mdel:", module_delete_cb),
     ("ledittitle:", lesson_edit_cb), ("leditcontent:", lesson_edit_cb),
     ("pappr:", pappr_cb), ("prej:", prej_cb), ("pview:", pview_cb),
-    ("planf:", planf_cb), ("planc:", planc_cb), ("subsplan:", subsplan_cb),
+    ("planf:", planf_cb), ("planc:", planc_cb), ("planview:", planview_cb),
+    ("plannew", plannew_cb), ("subsadmin", subsadmin_cb), ("subpay", subpay_cb), ("subspreview:", subspreview_cb), ("subsplan:", subsplan_cb),
     ("subext:", subext_cb), ("subx:", subx_cb), ("subv:", subv_cb), ("subsu", subsu_cb),
     ("wdstart", wdstart_cb), ("wdlist", wdlist_cb), ("wd:", wd_cb),
     ("certreq:", certificate_request_student_cb), ("certlist", my_certificates_cb), ("certdl:", certdl_cb), ("certm", certm_cb), ("certv", certv_cb),
