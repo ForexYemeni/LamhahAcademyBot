@@ -695,6 +695,35 @@ def validate_schema() -> None:
         con.close()
 
 
+def ensure_schema() -> None:
+    """إصلاح ذاتي عند الإقلاع: تنفيذ مخطط SQL الأسبوعي كما هو (Idempotent).
+
+    يشفى القواعد المجهزة بنسخ أقدم (جداول موجودة وسجل ترحيلات ناقص أو جداول
+    مفقودة) بتنفيذ 01_schema.sql و 02_defaults.sql — وهي إضافية بالكامل
+    (CREATE IF NOT EXISTS / INSERT ON CONFLICT) ولا تحذف ولا تعدل أي صف موجود،
+    ثم يتحقق validate_schema بعدها بشكل صارم: إن فشل فالمشكلة حقيقية."""
+    import psycopg
+    dsn = (os.getenv("DATABASE_URL") or "").strip()
+    if not dsn:
+        raise RuntimeError("DATABASE_URL غير مضبوط.")
+    schema_sql = os.path.join(os.path.dirname(os.path.abspath(__file__)), "sql", "01_schema.sql")
+    defaults_sql = os.path.join(os.path.dirname(os.path.abspath(__file__)), "sql", "02_defaults.sql")
+    if not os.path.isfile(schema_sql):
+        log.warning("ملف المخطط %s غير موجود — تخطينا الإصلاح الذاتي واعتمدنا الفحص الصارم", schema_sql)
+        return
+    with open(schema_sql, encoding="utf-8") as fh:
+        script = fh.read()
+    with psycopg.connect(dsn, sslmode="require", connect_timeout=25, autocommit=False) as pcon:
+        with pcon.cursor() as cur:
+            cur.execute(script)
+            pcon.commit()
+            if os.path.isfile(defaults_sql):
+                with open(defaults_sql, encoding="utf-8") as fh:
+                    cur.execute(fh.read())
+                pcon.commit()
+    log.info("الإصلاح الذاتي للمخطط: نُفذ 01_schema.sql إضافياً (Idempotent) قبل الفحص الصارم")
+
+
 def ensure_admin_account() -> int:
     """ضمان وجود صف حساب الإدارة بدور admin — دون المساس بأي صف موجود.
     لا يخزن أي رمز أو كلمة مرور: صلاحية المدير تُحسم بالهوية (ADMIN_ID من البيئة)."""

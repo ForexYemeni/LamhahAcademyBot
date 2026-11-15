@@ -29,6 +29,7 @@ import sqlite3
 # يُفعَّل فقط عند ضبط DATABASE_URL؛ بدونه يعمل التطوير المحلي على SQLite.
 from lamhah_pg import (install as _install_postgres_compat,
                        validate_schema as _pg_validate_schema,
+                       ensure_schema as _pg_ensure_schema,
                        ensure_admin_account as _pg_ensure_admin,
                        acquire_instance_lock as _pg_acquire_lock,
                        release_instance_lock as _pg_release_lock,
@@ -54,7 +55,7 @@ from telegram.ext import (Defaults, Application, CommandHandler, MessageHandler,
 
 # ---------------------------------------------------------------------
 # إصدار لمحة 13.6 — تجربة التعلم الفاخرة + خزنة النسخ الاحتياطي والاستعادة
-VERSION = "13.9.0"
+VERSION = "13.9.1"
 # الإعدادات العامة (متغيرات البيئة)
 # ---------------------------------------------------------------------
 TOKEN = (os.getenv("BOT_TOKEN") or "").strip().replace("\r", "").replace("\n", "")
@@ -13680,7 +13681,10 @@ def _pg_runtime_columns():
 def _validate_persistent_runtime_storage():
     """Fail closed: validate the configured durable SQLite file or PostgreSQL schema."""
     if POSTGRES_MODE:
-        # فحص شامل لمخطط PostgreSQL قبل أي تشغيل (إيقاف صريح عند النقص).
+        # إصلاح ذاتي آمن أولاً: مخطط SQL إضافي Idempotent يشفي القواعد المجهزة
+        # بنسخ أقدم (سجل ترحيلات ناقص أو جداول مفقودة) بلا أي فقدان بيانات.
+        _pg_ensure_schema()
+        # ثم فحص صارم fail closed — إن فشل بعد الإصلاح فالمشكلة حقيقية ونتوقف لحماية البيانات.
         _pg_validate_schema()
         # ترحيل أعمدة التشغيل الإضافية (Idempotent).
         _pg_runtime_columns()
