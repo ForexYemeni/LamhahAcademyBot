@@ -18,6 +18,7 @@
 import os
 import re
 import io
+import tempfile
 import csv
 import json
 import random
@@ -33,6 +34,10 @@ from lamhah_pg import (install as _install_postgres_compat,
                        release_instance_lock as _pg_release_lock,
                        db_info_safe as _pg_info)
 POSTGRES_MODE = _install_postgres_compat()
+# نظام الهوية البصرية الفاخرة (HTML) + خزنة النسخ الاحتياطي والاستعادة
+import lamhah_ui as ui
+import lamhah_backup as lbackup
+from telegram.constants import ParseMode
 import logging
 import asyncio
 import urllib.request
@@ -48,8 +53,8 @@ from telegram.ext import (Defaults, Application, CommandHandler, MessageHandler,
                           ContextTypes, filters, PicklePersistence)
 
 # ---------------------------------------------------------------------
-# إصدار لمحة 13.5 — تحويل كامل إلى Supabase PostgreSQL مع حفظ كل وظائف V12.8.1
-VERSION = "13.5.0"
+# إصدار لمحة 13.6 — تجربة التعلم الفاخرة + خزنة النسخ الاحتياطي والاستعادة
+VERSION = "13.6.0"
 # الإعدادات العامة (متغيرات البيئة)
 # ---------------------------------------------------------------------
 TOKEN = (os.getenv("BOT_TOKEN") or "").strip().replace("\r", "").replace("\n", "")
@@ -57,7 +62,7 @@ ADMIN_ID = int((os.getenv("ADMIN_ID") or "6195038575").strip() or "6195038575")
 APP_ROOT = os.path.dirname(os.path.abspath(__file__))
 _CONFIGURED_DB = (os.getenv("LAMHAH_DB") or "").strip()
 # Never scatter runtime files across the current working directory. In production,
-# infrlo_start.sh requires LAMHAH_DB to point to a mounted persistent directory.
+# bothosting_start.sh keeps runtime data inside APP_ROOT/data (persistent volume).
 _DEFAULT_DATA_ROOT = os.path.join(APP_ROOT, "data")
 _DATA_ROOT = os.path.abspath(os.path.expanduser(
     os.getenv("LAMHAH_DATA_DIR") or
@@ -256,6 +261,7 @@ class S:
 NAME = S.next(); PHONE = S.next(); COUNTRY = S.next()
 C_TITLE = S.next(); C_DESC = S.next(); C_GOALS = S.next(); C_PRICE = S.next()
 C_LEVEL = S.next(); C_DATES = S.next(); C_HOURS = S.next(); C_COVER = S.next()
+C_CONFIRM = S.next()
 L_COURSE = S.next(); L_MODULE = S.next(); L_MODULE_TITLE = S.next()
 L_TITLE = S.next(); L_TYPE = S.next(); L_CONTENT = S.next()
 E_COURSE = S.next(); E_TITLE = S.next(); E_DURATION = S.next(); E_PASS = S.next()
@@ -671,6 +677,7 @@ def setup_database():
             ("module_id", "INTEGER"),
             ("position", "INTEGER DEFAULT 0"),
             ("duration_min", "INTEGER DEFAULT 0"),
+            ("is_published", "INTEGER DEFAULT 1"),
         ])
         _add_cols(con, "enrollments", [
             ("status", "TEXT DEFAULT 'active'"),
@@ -1269,10 +1276,16 @@ def modules_of(cid):
     return q("SELECT * FROM course_modules WHERE course_id=? ORDER BY position,id", (cid,), "all")
 
 
-def lessons_ordered(cid):
+def lessons_ordered(cid, include_hidden=False):
+    """دروس الدورة بالترتيب؛ افتراضياً المنشورة فقط (وجهة الطالب)."""
+    if include_hidden:
+        return q("""SELECT l.* FROM lessons l
+            LEFT JOIN course_modules m ON m.id=l.module_id
+            WHERE l.course_id=?
+            ORDER BY COALESCE(m.position,9999), COALESCE(l.position,9999), l.id""", (cid,), "all")
     return q("""SELECT l.* FROM lessons l
         LEFT JOIN course_modules m ON m.id=l.module_id
-        WHERE l.course_id=?
+        WHERE l.course_id=? AND COALESCE(l.is_published,1)=1
         ORDER BY COALESCE(m.position,9999), COALESCE(l.position,9999), l.id""", (cid,), "all")
 
 def lesson_assets_of(lesson_id):
@@ -1290,8 +1303,11 @@ def lesson_assets_of(lesson_id):
     return []
 
 
-def lessons_count(cid):
-    return q("SELECT COUNT(*) FROM lessons WHERE course_id=?", (cid,), "one")[0]
+def lessons_count(cid, include_hidden=False):
+    if include_hidden:
+        return q("SELECT COUNT(*) FROM lessons WHERE course_id=?", (cid,), "one")[0]
+    return q("SELECT COUNT(*) FROM lessons WHERE course_id=? AND COALESCE(is_published,1)=1",
+             (cid,), "one")[0]
 
 
 def next_lesson_position(cid):
@@ -1317,15 +1333,16 @@ def enroll_student(sid, cid, source):
 
 
 def course_progress(sid, cid):
-    """يحسب الإكمال من الدروس الموجودة فعلياً في الدورة فقط، مع تجاهل سجلات التقدم اليتيمة/المكررة."""
-    total_row = q("SELECT COUNT(*) AS c FROM lessons WHERE course_id=?", (cid,), "one")
+    """يحسب الإكمال من الدروس المنشورة فعلياً في الدورة فقط، مع تجاهل سجلات التقدم اليتيمة/المكررة."""
+    total_row = q("SELECT COUNT(*) AS c FROM lessons WHERE course_id=? AND COALESCE(is_published,1)=1", (cid,), "one")
     total = int(total_row["c"] or 0)
     if total <= 0:
         return 0, 0, 0
     done_row = q("""SELECT COUNT(DISTINCT l.id) AS c
                     FROM lessons l
                     JOIN lesson_progress p ON p.lesson_id=l.id AND p.course_id=l.course_id
-                    WHERE l.course_id=? AND p.student_id=? AND p.completed_at IS NOT NULL""",
+                    WHERE l.course_id=? AND COALESCE(l.is_published,1)=1
+                    AND p.student_id=? AND p.completed_at IS NOT NULL""",
                  (cid, sid), "one")
     completed = min(int(done_row["c"] or 0), total)
     return completed, total, min(100, int(completed * 100 / total))
@@ -1573,30 +1590,40 @@ async def send_long(target, chat_id, text, kb=None):
     return last
 
 
-async def swap(q_cb, text, kb=None):
+async def swap(q_cb, text, kb=None, parse_mode=None):
     """تبديل شاشة القوائم: حذف الرسالة القديمة وإرسال الجديدة."""
     try:
         await q_cb.message.delete()
     except Exception:
         pass
     try:
-        return await q_cb.message.reply_text(text, reply_markup=kb)
+        return await q_cb.message.reply_text(text, reply_markup=kb, parse_mode=parse_mode)
     except Exception as exc:
+        # فشل تحليل HTML؟ نعيد الإرسال كنص عادي حتى لا يفقد المستخدم الرسالة.
+        if parse_mode:
+            log.warning("HTML swap failed (%s) — fallback إلى نص عادي", exc)
+            try:
+                return await q_cb.message.reply_text(text, reply_markup=kb)
+            except Exception as exc2:
+                log.warning("swap failed: %s", exc2)
+                return None
         log.warning("swap failed: %s", exc)
         return None
 
 
-async def course_card_send(bot, chat_id, course, kb, progress_line=None):
-    """إرسال بطاقة الدورة مع الغلاف إن وجد."""
-    text = course_card_text(course, progress_line=progress_line)
+async def course_card_send(bot, chat_id, course, kb, progress_line=None, html_text=None):
+    """إرسال بطاقة الدورة مع الغلاف إن وجد (يدعم HTML للبطاقة الفاخرة)."""
+    text = html_text or course_card_text(course, progress_line=progress_line)
     if course["cover_file_id"]:
         try:
             await bot.send_photo(chat_id=chat_id, photo=course["cover_file_id"],
-                                 caption=text[:1000], reply_markup=kb)
+                                 caption=text[:1000], reply_markup=kb,
+                                 parse_mode=ParseMode.HTML if html_text else None)
             return
         except Exception:
             pass
-    await bot.send_message(chat_id=chat_id, text=text, reply_markup=kb)
+    await bot.send_message(chat_id=chat_id, text=text, reply_markup=kb,
+                           parse_mode=ParseMode.HTML if html_text else None)
 
 
 def course_card_text(course, progress_line=None):
@@ -1666,7 +1693,7 @@ def student_course_kb(course, enrolled, student_id=None):
 
 
 async def send_lesson_msg(bot, chat_id, lesson, kb=None, idx=None, total=None, sid=None):
-    """واجهة قاعة تعلم فاخرة: لوحة تقدم أولاً، ثم المحتوى والمرفقات بترتيبها."""
+    """واجهة قاعة تعلم فاخرة (HTML): بطاقة الدرس، ثم المحتوى والمرفقات بترتيبها."""
     course = course_by_id(lesson["course_id"])
     module = q("SELECT title FROM course_modules WHERE id=?", (lesson["module_id"],), "one") if lesson["module_id"] else None
     assets = lesson_assets_of(lesson["id"])
@@ -1675,30 +1702,26 @@ async def send_lesson_msg(bot, chat_id, lesson, kb=None, idx=None, total=None, s
     pct = 0
     if sid and total:
         viewed, _, pct = course_progress(sid, lesson["course_id"])
-    filled = max(0, min(10, int(pct / 10)))
-    bar = "▰" * filled + "▱" * (10 - filled)
     asset_types = {"video":"فيديو", "audio":"صوت", "voice":"صوت", "photo":"صور", "pdf":"PDF", "document":"ملفات"}
     kinds = []
     for a in assets:
         label = asset_types.get(a["media_type"], "ملفات")
         if label not in kinds:
             kinds.append(label)
-    facts = [
-        elite_stat("البرنامج", course["title"] if course else "أكاديمية لمحة", "▣"),
-        elite_stat("الوحدة", module["title"] if module else "محتوى عام", "▤"),
-        elite_stat("التسلسل", sequence, "◷"),
-        elite_stat("المرفقات", f"{len(assets)} · {'، '.join(kinds) if kinds else 'لا توجد'}", "◈"),
-        elite_stat("تقدمك في الدورة", f"{bar} {pct}%", "◆"),
-    ]
-    intro = elite_card("قاعة التعلم الذكية", lesson["title"], facts,
-        ["━━━━━━━━━━━━━━━━━━━━", "✦ اقرأ المحتوى بالترتيب، ثم افتح المرفقات المرفقة بالدرس.",
-         "✦ استخدم السابق/التالي للتنقل، والمفضلة لحفظ الدرس، وملاحظاتي لتدوين أهم النقاط."],
-        "LAMHAH ELITE  •  LEARNING EXPERIENCE")
+    ctx = {
+        "course_title": course["title"] if course else "أكاديمية لمحة",
+        "module_title": module["title"] if module else "محتوى عام",
+        "sequence": sequence,
+        "assets_label": f"{len(assets)} · {'، '.join(kinds) if kinds else 'لا توجد'}",
+        "pct": pct if sid and total else None,
+        "duration": f"{lesson['duration_min']} دقيقة" if lesson["duration_min"] else "",
+        "description": body.splitlines()[0][:160] if body else "",
+    }
+    intro = ui.lesson_player_html(lesson, ctx)
     # أرسل بطاقة الدرس أولاً دون أزرار؛ تظهر أدوات التنقل بعد النص والمرفقات.
-    await bot.send_message(chat_id=chat_id, text=intro)
+    await bot.send_message(chat_id=chat_id, text=intro, parse_mode=ParseMode.HTML)
     if body:
-        await send_long(bot, chat_id, elite_card("محتوى الدرس", "✦ المادة التعليمية", [], [body],
-                                                   "انتهى النص التعليمي"))
+        await send_long(bot, chat_id, body)
     elif not assets:
         await bot.send_message(chat_id, "المحتوى لم يُضف بعد. يمكنك العودة لاحقاً بعد تحديث الدرس.")
     total_assets = len(assets)
@@ -2476,6 +2499,35 @@ async def save_country(update: Update, context: ContextTypes.DEFAULT_TYPE):
     return ConversationHandler.END
 
 # ------------------------- قوائم الطالب -------------------------
+def _course_ctx(course):
+    """حساب معلومات البطاقة من قاعدة البيانات الفعلية (لا بيانات مفترضة)."""
+    avg, cnt = course_rating(course["id"])
+    instructor = instructor_name(course)
+    student_row = student_by_id(course["instructor_id"]) if course["instructor_id"] else None
+    n_active = q("SELECT COUNT(*) AS c FROM enrollments WHERE course_id=? AND status='active'",
+                 (course["id"],), "one")["c"]
+    return {
+        "instructor": instructor,
+        "instructor_bio": (student_row["bio"] or "") if student_row else "",
+        "lessons_n": lessons_count(course["id"]),
+        "modules_n": len(modules_of(course["id"])),
+        "duration": f"{fmt_amt(course['duration_hours'])} ساعة" if course["duration_hours"] else "مرنة",
+        "price": "مجانية" if not course["price"] else money(course["price"]),
+        "students": f"{n_active} مسجل",
+        "seats": (f"{course_seats_left(course)} متبقي" if course_seats_left(course) is not None else ""),
+        "reg_state": course_registration_state(course) or "",
+        "rating": f"{avg} / 5 · {cnt} تقييم" if cnt else "",
+        "tier": TIERS.get(course["sub_tier"], "") if course["sub_tier"] else "",
+    }
+
+
+def _course_button_tag(c):
+    """زر ملون حسب هوية المستوى + السعر."""
+    badge, _ = ui.LEVEL_BADGE.get(c["level"] or "beginner", ("🟦", ""))
+    tag = "🆓" if not c["price"] else "💰 " + fmt_amt(c["price"])
+    return f"{badge} {c['title'][:24]} · {tag}"
+
+
 async def student_courses_list(update: Update, context: ContextTypes.DEFAULT_TYPE):
     if await guest_or_banned_reply(update):
         return
@@ -2488,12 +2540,11 @@ async def student_courses_list(update: Update, context: ContextTypes.DEFAULT_TYP
     for i in range(0, len(rows), 2):
         line = []
         for c in rows[i:i + 2]:
-            tag = "🆓" if not c["price"] else "💰 " + fmt_amt(c["price"])
-            line.append(InlineKeyboardButton(f"{tag} | {c['title'][:26]}", callback_data=f"crs:{c['id']}"))
+            line.append(InlineKeyboardButton(_course_button_tag(c), callback_data=f"crs:{c['id']}"))
         kb.append(line)
-    await update.message.reply_text(
-        f"📚 الدورات المتاحة ({len(rows)})\nاضغط على أي دورة لعرض تفاصيلها:",
-        reply_markup=InlineKeyboardMarkup(kb))
+    await update.message.reply_text(ui.courses_catalog_html(len(rows)),
+                                    reply_markup=InlineKeyboardMarkup(kb),
+                                    parse_mode=ParseMode.HTML)
 
 
 async def course_card_cb(update: Update, context: ContextTypes.DEFAULT_TYPE):
@@ -2513,11 +2564,13 @@ async def course_card_cb(update: Update, context: ContextTypes.DEFAULT_TYPE):
         return
     s = get_student(uid)
     enrolled = bool(s and is_enrolled(s["id"], cid))
-    progress_line = None
+    progress_html = ""
     if enrolled:
         viewed, total, pct = course_progress(s["id"], cid)
-        progress_line = f"📊 تقدمك: {pct}% ({viewed}/{total} درس)"
-    await swap(qry, course_card_text(course, progress_line), student_course_kb(course, enrolled, s["id"] if enrolled and s else None))
+        progress_html = ui.course_progress_html(viewed, total, pct)
+    html = ui.course_card_html(course, _course_ctx(course), progress_html=progress_html)
+    await swap(qry, html, student_course_kb(course, enrolled, s["id"] if enrolled and s else None),
+               parse_mode=ParseMode.HTML)
 
 
 async def certificate_request_student_cb(update: Update, context: ContextTypes.DEFAULT_TYPE):
@@ -2650,14 +2703,9 @@ async def mods_cb(update: Update, context: ContextTypes.DEFAULT_TYPE):
     else:
         kb.append([InlineKeyboardButton("▶️ استئناف التعلم", callback_data=f"les:{cid}:auto")])
     kb.append([InlineKeyboardButton("🔙 بطاقة الدورة", callback_data=f"crs:{cid}")])
-    bar = "▰" * max(0,min(10,pct//10)) + "▱" * (10-max(0,min(10,pct//10)))
-    text = elite_card("مركز التعلم", course["title"],
-        [elite_stat("إنجازك", f"{bar} {pct}%", "◆"),
-         elite_stat("الدروس المكتملة فعلياً", f"{done} من {total}", "✓"),
-         elite_stat("الوحدات التعليمية", len(modules_of(cid)), "▤")],
-        ["اختر الوحدة لعرض دروسها بالترتيب.", "يمكنك استئناف التعلم مباشرة من أول درس لم تفتحه بعد."],
-        "LAMHAH ELITE  •  YOUR LEARNING JOURNEY")
-    await swap(qry, text, InlineKeyboardMarkup(kb))
+    text = ui.learning_center_html(course, {
+        "pct": pct, "done": done, "total": total, "modules_n": len(modules_of(cid))})
+    await swap(qry, text, InlineKeyboardMarkup(kb), parse_mode=ParseMode.HTML)
 
 async def modl_cb(update: Update, context: ContextTypes.DEFAULT_TYPE):
     qry = update.callback_query
@@ -2684,10 +2732,11 @@ async def modl_cb(update: Update, context: ContextTypes.DEFAULT_TYPE):
         asset_count = len(lesson_assets_of(l["id"]))
         kb.append([InlineKeyboardButton(f"{status} {l['title'][:25]} · {asset_count} مرفق", callback_data=f"les:{cid}:{i}")])
     done=sum(1 for l in rows if l["id"] in viewed)
-    await swap(qry, elite_card("مكتبة الوحدة", module["title"] if module else "دروس إضافية",
-        [elite_stat("الدروس", len(rows), "▤"), elite_stat("مكتملة", f"{done}/{len(rows)}", "✓")],
-        ["○ لم تفتح بعد", "✓ سبق فتحه", "افتح الدرس لعرض النص والمرفقات وأدوات المتابعة."],
-        "LAMHAH ELITE  •  MODULE LIBRARY"), InlineKeyboardMarkup(kb + [[InlineKeyboardButton("🔙 مركز التعلم",callback_data=f"mods:{cid}")]]))
+    course = course_by_id(cid)
+    text = ui.module_lessons_html(course, module["title"] if module else "دروس إضافية",
+                                  rows, {"viewed": viewed, "done": done, "total": len(rows)})
+    await swap(qry, text, InlineKeyboardMarkup(kb + [[InlineKeyboardButton("🔙 مركز التعلم",callback_data=f"mods:{cid}")]]),
+               parse_mode=ParseMode.HTML)
 
 def _lesson_nav_kb(cid, idx, total, lesson, sid):
     row = []
@@ -3191,6 +3240,9 @@ async def media_handler(update: Update, context: ContextTypes.DEFAULT_TYPE):
     ud = context.user_data
     uid = update.effective_user.id
     qry_id = uid  # الإرساليات الإدارية للمرفقات تذهب لمالك الحساب نفسه
+    # وضع استقبال ملف استعادة النسخة الاحتياطية (الإدارة العليا فقط)
+    if await _handle_backup_upload(update, context):
+        return
     # إثبات دفع ترخيص تنزيل دورة
     if ud.get("dl_wait_reference"):
         rid=ud.pop("dl_wait_reference")
@@ -5486,12 +5538,9 @@ async def cc_desc(update: Update, context: ContextTypes.DEFAULT_TYPE):
     d = (update.message.text or "").strip()
     context.user_data["cc"]["description"] = "" if d in {"-", "تخطي"} else d[:3000]
     await update.message.reply_text(
-        "💳 كيف تريد تسعير الدورة؟",
-        reply_markup=InlineKeyboardMarkup([
-            [InlineKeyboardButton("🆓 دورة مجانية", callback_data="ccprice:free")],
-            [InlineKeyboardButton("💰 دورة مدفوعة", callback_data="ccprice:paid")],
-        ]))
-    return C_PRICE
+        "🎯 اكتب أهداف الدورة (هدف واحد في كل سطر)، أو اضغط «تخطي الأهداف»:",
+        reply_markup=InlineKeyboardMarkup([[InlineKeyboardButton("⏭ تخطي الأهداف", callback_data="ccgoals:skip")]]))
+    return C_GOALS
 
 
 async def cc_desc_skip_cb(update: Update, context: ContextTypes.DEFAULT_TYPE):
@@ -5502,11 +5551,10 @@ async def cc_desc_skip_cb(update: Update, context: ContextTypes.DEFAULT_TYPE):
         await qry.message.reply_text("انتهت جلسة إنشاء الدورة. ابدأ من جديد.")
         return ConversationHandler.END
     d["description"] = ""
-    await qry.message.reply_text("💳 كيف تريد تسعير الدورة؟", reply_markup=InlineKeyboardMarkup([
-        [InlineKeyboardButton("🆓 دورة مجانية", callback_data="ccprice:free")],
-        [InlineKeyboardButton("💰 دورة مدفوعة", callback_data="ccprice:paid")],
-    ]))
-    return C_PRICE
+    await qry.message.reply_text(
+        "🎯 اكتب أهداف الدورة (هدف واحد في كل سطر)، أو اضغط «تخطي الأهداف»:",
+        reply_markup=InlineKeyboardMarkup([[InlineKeyboardButton("⏭ تخطي الأهداف", callback_data="ccgoals:skip")]]))
+    return C_GOALS
 
 
 async def _cc_ask_level(target):
@@ -5535,11 +5583,33 @@ async def cc_price_choice_cb(update: Update, context: ContextTypes.DEFAULT_TYPE)
     return C_PRICE
 
 
+def _cc_ask_price(target):
+    return target.reply_text(
+        "💳 كيف تريد تسعير الدورة؟",
+        reply_markup=InlineKeyboardMarkup([
+            [InlineKeyboardButton("🆓 دورة مجانية", callback_data="ccprice:free")],
+            [InlineKeyboardButton("💰 دورة مدفوعة", callback_data="ccprice:paid")],
+        ]))
+
+
+async def cc_goals_skip_cb(update: Update, context: ContextTypes.DEFAULT_TYPE):
+    qry = update.callback_query
+    await qry.answer()
+    d = context.user_data.get("cc")
+    if not d:
+        await qry.message.reply_text("انتهت جلسة إنشاء الدورة. ابدأ من جديد.")
+        return ConversationHandler.END
+    d["goals"] = ""
+    await _cc_ask_price(qry.message)
+    return C_PRICE
+
+
 async def cc_goals(update: Update, context: ContextTypes.DEFAULT_TYPE):
     g = (update.message.text or "").strip()
+    if g in CANCEL_WORDS:
+        return await conv_cancel_text(update, context)
     context.user_data["cc"]["goals"] = "" if g == "-" else g[:3000]
-    pc = pricing_currency()
-    await update.message.reply_text(f"💰 أرسل سعر الدورة بعملة التسعير ({currency_display(pc)}).\nأرسل 0 للدورة المجانية:")
+    await _cc_ask_price(update.message)
     return C_PRICE
 
 
@@ -5577,45 +5647,7 @@ async def cc_level(update: Update, context: ContextTypes.DEFAULT_TYPE):
 async def cc_cover_skip_cb(update: Update, context: ContextTypes.DEFAULT_TYPE):
     qry = update.callback_query
     await qry.answer()
-    return await _cc_create_from_callback(update, context)
-
-
-async def _cc_create_from_callback(update: Update, context: ContextTypes.DEFAULT_TYPE):
-    # Reuse the regular save path without fabricating a user message.
-    d = context.user_data.pop("cc", None)
-    if not d:
-        await update.callback_query.message.reply_text("انتهت جلسة الإنشاء، ابدأ من جديد.")
-        return ConversationHandler.END
-    uid = update.effective_user.id
-    by = d.get("by", "admin" if is_admin(uid) else "instructor")
-    student = get_student(uid)
-    instructor_id = None if by == "admin" else (student["id"] if student else None)
-    trainer_setting = q("SELECT auto_approve_courses FROM instructor_settings WHERE instructor_id=?",
-                         (instructor_id,), "one") if instructor_id else None
-    trainer_auto = bool(trainer_setting and trainer_setting["auto_approve_courses"])
-    is_pub = 1 if (by == "admin" or trainer_auto) else 0
-    approval = "approved" if (by == "admin" or trainer_auto) else "pending"
-    cid = q("""INSERT INTO courses(title,description,created_at,price,is_published,cover_file_id,
-        goals,level,start_date,end_date,duration_hours,instructor_id,approval)
-        VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?)""",
-        (d["title"], d.get("description", ""), now(), d.get("price", 0), is_pub,
-         d.get("cover_file_id"), d.get("goals", ""), d.get("level", "beginner"),
-         d.get("start_date", ""), d.get("end_date", ""), d.get("duration_hours", 0),
-         instructor_id, approval))
-    kb = ADMIN_KB if by == "admin" else INSTRUCTOR_KB
-    await update.callback_query.message.reply_text(
-        f"✨ أُنشئت الدورة «{d['title']}» بنجاح.\n" +
-        ("📢 أصبحت منشورة ومتاحة للطلاب." if (by == "admin" or trainer_auto)
-         else "⏳ أُرسلت إلى الإدارة للاعتماد."), reply_markup=kb)
-    course = course_by_id(cid)
-    if by != "admin" and not trainer_auto:
-        kb2 = InlineKeyboardMarkup([[InlineKeyboardButton("✅ اعتماد ونشر", callback_data=f"cappr:{cid}:ok"),
-                                     InlineKeyboardButton("❌ رفض", callback_data=f"cappr:{cid}:no")]])
-        await notify_admins(context.bot,
-            f"🔔 دورة جديدة بانتظار الاعتماد\nمن المدرب: {student['full_name'] if student else uid}\n\n{course_card_text(course)[:1500]}", kb2)
-    elif by != "admin" and trainer_auto and student:
-        await notify_staff(context.bot, f"⚡ نشر تلقائي لدورة جديدة للمدرب {student['full_name']}: {d['title']}", key="courses")
-    return ConversationHandler.END
+    return await _cc_preview(update, context)
 
 
 async def cc_dates(update: Update, context: ContextTypes.DEFAULT_TYPE):
@@ -5648,30 +5680,64 @@ async def cc_hours(update: Update, context: ContextTypes.DEFAULT_TYPE):
 async def cc_cover_media(update: Update, context: ContextTypes.DEFAULT_TYPE):
     if update.message.photo:
         context.user_data["cc"]["cover_file_id"] = update.message.photo[-1].file_id
-    return await _cc_create(update, context)
+    return await _cc_preview(update, context)
 
 
 async def cc_cover_text(update: Update, context: ContextTypes.DEFAULT_TYPE):
     t = (update.message.text or "").strip()
     if t in CANCEL_WORDS:
         return await conv_cancel_text(update, context)
-    return await _cc_create(update, context)
+    return await _cc_preview(update, context)
 
 
-async def _cc_create(update: Update, context: ContextTypes.DEFAULT_TYPE):
+async def _cc_preview(update: Update, context: ContextTypes.DEFAULT_TYPE):
+    """معاينة فاخرة للدورة كما ستظهر للطلاب قبل الحفظ + خيار النشر أو المسودة."""
+    d = context.user_data.get("cc")
+    target = update.message or (update.callback_query.message if update.callback_query else None)
+    if not d or target is None:
+        if target:
+            await target.reply_text("انتهت جلسة الإنشاء، ابدأ من جديد.")
+        return ConversationHandler.END
+    preview_course = {
+        "id": 0, "title": d.get("title", ""), "description": d.get("description", ""),
+        "goals": d.get("goals", ""), "level": d.get("level", "beginner"),
+        "price": d.get("price", 0), "duration_hours": d.get("duration_hours", 0),
+        "sub_tier": None, "cover_file_id": None, "is_published": 1,
+    }
+    ctx = dict(_course_ctx(preview_course))
+    if d.get("by") == "instructor":
+        ctx["instructor"] = "أنت (المدرب)"
+    html = ui.course_card_html(preview_course, ctx)
+    kb = [[InlineKeyboardButton("✅ حفظ ونشر الآن", callback_data="ccfin:save")]]
+    if is_admin(update.effective_user.id):
+        kb.append([InlineKeyboardButton("💾 حفظ كمسودة (غير منشورة)", callback_data="ccfin:draft")])
+    await target.reply_text(
+        f"👁 <b>معاينة الدورة</b> — هكذا ستظهر للطلاب:\n\n{html}",
+        reply_markup=InlineKeyboardMarkup(kb), parse_mode=ParseMode.HTML)
+    return C_CONFIRM
+
+
+async def cc_finish_cb(update: Update, context: ContextTypes.DEFAULT_TYPE):
+    """الحفظ النهائي بعد المعاينة: نشر فوري أو مسودة للإدارة — بنفس قواعد الصلاحيات والاعتماد."""
+    qry = update.callback_query
+    await qry.answer()
     d = context.user_data.pop("cc", None)
     if not d:
-        await update.message.reply_text("انتهت جلسة الإنشاء، ابدأ من جديد.", reply_markup=INSTRUCTOR_KB if not is_admin(update.effective_user.id) else ADMIN_KB)
+        await qry.message.reply_text("انتهت جلسة الإنشاء، ابدأ من جديد.")
         return ConversationHandler.END
     uid = update.effective_user.id
     by = d.get("by", "admin" if is_admin(uid) else "instructor")
+    mode = qry.data.split(":", 1)[1]
     s = get_student(uid)
     instructor_id = None if by == "admin" else (s["id"] if s else None)
     trainer_setting = q("SELECT auto_approve_courses FROM instructor_settings WHERE instructor_id=?",
                          (instructor_id,), "one") if instructor_id else None
     trainer_auto = bool(trainer_setting and trainer_setting["auto_approve_courses"])
-    is_pub = 1 if (by == "admin" or trainer_auto) else 0
-    approval = "approved" if (by == "admin" or trainer_auto) else "pending"
+    if mode == "draft" and by == "admin":
+        is_pub, approval = 0, "approved"
+    else:
+        is_pub = 1 if (by == "admin" or trainer_auto) else 0
+        approval = "approved" if (by == "admin" or trainer_auto) else "pending"
     cid = q("""INSERT INTO courses(title,description,created_at,price,is_published,cover_file_id,
         goals,level,start_date,end_date,duration_hours,instructor_id,approval)
         VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?)""",
@@ -5680,20 +5746,23 @@ async def _cc_create(update: Update, context: ContextTypes.DEFAULT_TYPE):
              d.get("start_date", ""), d.get("end_date", ""), d.get("duration_hours", 0),
              instructor_id, approval))
     kb = ADMIN_KB if by == "admin" else INSTRUCTOR_KB
-    await update.message.reply_text(
-        f"✨ أُنشئت الدورة «{d['title']}» بنجاح.\n"
-        + ("📢 منشورة ومتاحة للطلاب فوراً." if (by == "admin" or trainer_auto)
-           else "⏳ أُرسلت لاعتماد الإدارة، وسيتم إشعارك بعد النشر."),
-        reply_markup=kb)
+    state_txt = ("📢 منشورة ومتاحة للطلاب فوراً." if is_pub
+                 else "💾 محفوظة كمسودة — انشرها من إدارة الدورات عند الجاهزية.")
+    await qry.message.reply_text(
+        f"✨ أُنشئت الدورة «{d['title']}» بنجاح.\n{state_txt}", reply_markup=kb)
     course = course_by_id(cid)
-    card = course_card_text(course)
     if by != "admin" and not trainer_auto:
         kb2 = InlineKeyboardMarkup([[InlineKeyboardButton("✅ اعتماد ونشر", callback_data=f"cappr:{cid}:ok"),
                                      InlineKeyboardButton("❌ رفض", callback_data=f"cappr:{cid}:no")]])
-        await notify_admins(context.bot, f"🔔 دورة جديدة بانتظار الاعتماد\nمن المدرب: {s['full_name'] if s else uid}\n\n{card[:1500]}", kb2)
+        await notify_admins(context.bot, f"🔔 دورة جديدة بانتظار الاعتماد\nمن المدرب: {s['full_name'] if s else uid}\n\n{course_card_text(course)[:1500]}", kb2)
     elif by != "admin" and trainer_auto and s:
         await notify_staff(context.bot, f"⚡ نشر تلقائي لدورة جديدة للمدرب {s['full_name']}: {d['title']}", key="courses")
     return ConversationHandler.END
+
+
+async def _cc_create(update: Update, context: ContextTypes.DEFAULT_TYPE):
+    """مسار الحفظ القديم — يمر الآن عبر المعاينة أولاً (سلوك موحد لكل المسارات)."""
+    return await _cc_preview(update, context)
 
 # =====================================================================
 #  محادثة إضافة درس (مع الوحدات/الفصول)
@@ -7614,6 +7683,36 @@ async def cdel2_cb(update: Update, context: ContextTypes.DEFAULT_TYPE):
         await qry.message.reply_text(f"❌ لم يتم حذف الدورة.\nالسبب: {str(exc)[:700]}\nلم تُعتمد أي تغييرات جزئية.")
 
 
+# ------------------------- استوديو المحتوى: ترتيب + إخفاء + نقل + معاينة (V13.6) -------------------------
+def _ales_view(cid):
+    """بناء شاشة استوديو المحتوى (نص + لوحة أزرار) — تُستخدم للعرض وإعادة الرسم بعد أي إجراء."""
+    course = course_by_id(cid)
+    mods = modules_of(cid)
+    kb = []
+    for i, m in enumerate(mods):
+        n = q("SELECT COUNT(*) AS c FROM lessons WHERE module_id=?", (m["id"],), "one")["c"]
+        kb.append([InlineKeyboardButton(f"📗 {m['title']} ({n})", callback_data=f"amod:{cid}:{m['id']}")])
+        kb.append([InlineKeyboardButton("✏️", callback_data=f"medit:{cid}:{m['id']}"),
+                   InlineKeyboardButton("🗑", callback_data=f"mdel:{cid}:{m['id']}"),
+                   InlineKeyboardButton("⬆️", callback_data=f"mord:{cid}:{m['id']}:up"),
+                   InlineKeyboardButton("⬇️", callback_data=f"mord:{cid}:{m['id']}:down")])
+    free = q("SELECT COUNT(*) AS c FROM lessons WHERE course_id=? AND module_id IS NULL", (cid,), "one")["c"]
+    if free:
+        kb.append([InlineKeyboardButton(f"📖 دروس بلا وحدة ({free})", callback_data=f"amod:{cid}:0")])
+    kb.append([InlineKeyboardButton("➕ إنشاء وحدة", callback_data=f"mnew:{cid}")])
+    kb.append([InlineKeyboardButton("👁 معاينة كطالب", callback_data=f"cprev:{cid}"),
+               InlineKeyboardButton("🔙 بطاقة الدورة", callback_data=f"icrs:{cid}")])
+    n_all = lessons_count(cid, True)
+    n_vis = lessons_count(cid)
+    hidden = n_all - n_vis
+    text = ui.admin_card_html(
+        "استوديو المحتوى", course["title"] if course else "",
+        [f"▤ الدروس: <b>{n_vis}</b> مرئية · {hidden} مخفية · {len(mods)} وحدة",
+         "🧭 رتّب الوحدات بـ ⬆️/⬇️، وأدر الدروس من داخل كل وحدة، وعاين النتيجة كطالب."],
+        footer="كل تعديل يحفظ تقدم الطلاب ولا يحذف أي بيانات")
+    return text, InlineKeyboardMarkup(kb)
+
+
 async def ales_cb(update: Update, context: ContextTypes.DEFAULT_TYPE):
     qry = update.callback_query
     await qry.answer()
@@ -7622,21 +7721,8 @@ async def ales_cb(update: Update, context: ContextTypes.DEFAULT_TYPE):
     course = course_by_id(cid)
     if not _can_manage_course(qry.from_user.id, course):
         await qry.answer("هذه الدورة ليست ضمن صلاحياتك", show_alert=True); return
-    kb = []
-    for m in modules_of(cid):
-        n = q("SELECT COUNT(*) AS c FROM lessons WHERE module_id=?", (m["id"],), "one")["c"]
-        kb.append([InlineKeyboardButton(f"📗 {m['title']} ({n})", callback_data=f"amod:{cid}:{m['id']}")])
-        kb.append([InlineKeyboardButton("✏️ إعادة تسمية الوحدة", callback_data=f"medit:{cid}:{m['id']}"),
-                   InlineKeyboardButton("🗑 حذف الوحدة", callback_data=f"mdel:{cid}:{m['id']}")])
-    free = q("SELECT COUNT(*) AS c FROM lessons WHERE course_id=? AND module_id IS NULL", (cid,), "one")["c"]
-    if free:
-        kb.append([InlineKeyboardButton(f"📖 دروس بلا وحدة ({free})", callback_data=f"amod:{cid}:0")])
-    kb.append([InlineKeyboardButton("➕ إنشاء وحدة", callback_data=f"mnew:{cid}")])
-    kb.append([InlineKeyboardButton("➕ إضافة درس", callback_data="noop")])
-    kb.append([InlineKeyboardButton("🔙 بطاقة الدورة", callback_data=f"icrs:{cid}")])
-    await swap(qry,
-        f"✦ استوديو المحتوى — LAMHAH ELITE\n📚 {course['title']}\nإجمالي الدروس: {lessons_count(cid)}\n\nيمكنك إدارة الوحدات والدروس من هنا. زر إضافة الدرس موجود في لوحة المدرب.",
-        InlineKeyboardMarkup(kb))
+    text, kb = _ales_view(cid)
+    await swap(qry, text, kb, parse_mode=ParseMode.HTML)
 
 
 async def amod_cb(update: Update, context: ContextTypes.DEFAULT_TYPE):
@@ -7644,18 +7730,159 @@ async def amod_cb(update: Update, context: ContextTypes.DEFAULT_TYPE):
     await qry.answer()
     try: _, cid, mid = qry.data.split(":"); cid=int(cid); mid=int(mid)
     except Exception: return
+    await _amod_render(qry, cid, mid)
+
+
+async def _amod_render(qry, cid, mid):
+    course = course_by_id(cid)
+    if not _can_manage_course(qry.from_user.id, course):
+        await qry.answer("لا تملك صلاحية هذه الدورة", show_alert=True); return
+    rows = [l for l in lessons_ordered(cid, include_hidden=True) if (l["module_id"] or 0) == mid]
+    module_title = q("SELECT title FROM course_modules WHERE id=?", (mid,), "one")["title"] if mid else "دروس بلا وحدة"
+    kb = []
+    for i, l in enumerate(rows):
+        hidden = not int(l["is_published"] or 0)
+        title_label = ("🚫 " if hidden else "📖 ") + l["title"][:24]
+        kb.append([InlineKeyboardButton(title_label, callback_data=f"lview:{l['id']}"),
+                   InlineKeyboardButton("✏️", callback_data=f"ledittitle:{cid}:{l['id']}"),
+                   InlineKeyboardButton("🗑", callback_data=f"ldel:{l['id']}:{cid}")])
+        kb.append([InlineKeyboardButton("⬆️", callback_data=f"lord:{cid}:{l['id']}:up"),
+                   InlineKeyboardButton("⬇️", callback_data=f"lord:{cid}:{l['id']}:down"),
+                   InlineKeyboardButton("🚫 إخفاء" if not hidden else "🟢 إظهار",
+                                        callback_data=f"lvis:{cid}:{l['id']}"),
+                   InlineKeyboardButton("📦 نقل", callback_data=f"lmv:{cid}:{l['id']}"),
+                   InlineKeyboardButton("📝 النص", callback_data=f"leditcontent:{cid}:{l['id']}")])
+    kb.append([InlineKeyboardButton("➕ إضافة درس لهذه الوحدة", callback_data="noop")])
+    kb.append([InlineKeyboardButton("🔙 الوحدات", callback_data=f"ales:{cid}")])
+    n_hidden = sum(1 for l in rows if not int(l["is_published"] or 0))
+    text = ui.admin_card_html(
+        "إدارة دروس الوحدة", module_title,
+        [f"▤ الدروس: <b>{len(rows)}</b> · المخفية: <b>{n_hidden}</b> (لا تظهر للطلاب)",
+         "🧭 ⬆️/⬇️ ترتيب · 🚫/🟢 إخفاء وإظهار · 📦 نقل لوحدة أخرى"],
+        footer="الدروس المخفية تُستأنف لاحقاً دون فقد تقدم الطلاب")
+    await swap(qry, text, InlineKeyboardMarkup(kb), parse_mode=ParseMode.HTML)
+
+
+async def lord_cb(update: Update, context: ContextTypes.DEFAULT_TYPE):
+    """ترتيب الدروس داخل الوحدة: lord:<cid>:<lid>:<up|down>."""
+    qry = update.callback_query
+    await qry.answer()
+    try: _, cid, lid, direction = qry.data.split(":"); cid=int(cid); lid=int(lid)
+    except Exception: return
     if not _can_manage_course(qry.from_user.id, cid):
         await qry.answer("لا تملك صلاحية هذه الدورة", show_alert=True); return
-    rows = [l for l in lessons_ordered(cid) if (l["module_id"] or 0) == mid]
+    lesson = q("SELECT * FROM lessons WHERE id=? AND course_id=?", (lid, cid), "one")
+    if not lesson:
+        return
+    mid = lesson["module_id"] or 0
+    siblings = [l for l in lessons_ordered(cid, include_hidden=True) if (l["module_id"] or 0) == mid]
+    ids = [l["id"] for l in siblings]
+    idx = ids.index(lid)
+    j = idx - 1 if direction == "up" else idx + 1
+    if 0 <= j < len(ids):
+        ids[idx], ids[j] = ids[j], ids[idx]
+        with tx() as con:
+            for pos, ident in enumerate(ids):
+                con.execute("UPDATE lessons SET position=? WHERE id=?", (pos, ident))
+        alog(qry.from_user.id, "lesson_reorder", f"lesson:{lid}", f"موضع {idx}→{j}")
+    await _amod_render(qry, cid, mid)
+
+
+async def lvis_cb(update: Update, context: ContextTypes.DEFAULT_TYPE):
+    """إخفاء/إظهار درس: lvis:<cid>:<lid> — لا يحذف أي بيانات ولا يفقد تقدم الطلاب."""
+    qry = update.callback_query
+    await qry.answer()
+    try: _, cid, lid = qry.data.split(":"); cid=int(cid); lid=int(lid)
+    except Exception: return
+    if not _can_manage_course(qry.from_user.id, cid):
+        await qry.answer("لا تملك صلاحية هذه الدورة", show_alert=True); return
+    lesson = q("SELECT is_published FROM lessons WHERE id=? AND course_id=?", (lid, cid), "one")
+    if not lesson:
+        return
+    new_val = 0 if int(lesson["is_published"] or 0) else 1
+    q("UPDATE lessons SET is_published=? WHERE id=?", (new_val, lid))
+    alog(qry.from_user.id, "lesson_visibility", f"lesson:{lid}", "مخفي" if not new_val else "مرئي")
+    mid = (q("SELECT module_id FROM lessons WHERE id=?", (lid,), "one") or {"module_id": 0})["module_id"] or 0
+    await _amod_render(qry, cid, mid)
+
+
+async def lmv_cb(update: Update, context: ContextTypes.DEFAULT_TYPE):
+    """بدء نقل درس لوحدة أخرى: lmv:<cid>:<lid> — قائمة الوحدات."""
+    qry = update.callback_query
+    await qry.answer()
+    try: _, cid, lid = qry.data.split(":"); cid=int(cid); lid=int(lid)
+    except Exception: return
+    if not _can_manage_course(qry.from_user.id, cid):
+        await qry.answer("لا تملك صلاحية هذه الدورة", show_alert=True); return
+    lesson = q("SELECT title FROM lessons WHERE id=?", (lid,), "one")
     kb = []
-    for l in rows:
-        kb.append([InlineKeyboardButton(f"📖 {l['title'][:26]}", callback_data=f"lview:{l['id']}"),
-                   InlineKeyboardButton("✏️ العنوان", callback_data=f"ledittitle:{cid}:{l['id']}"),
-                   InlineKeyboardButton("🗑", callback_data=f"ldel:{l['id']}:{cid}")])
-        kb.append([InlineKeyboardButton("📝 تعديل النص", callback_data=f"leditcontent:{cid}:{l['id']}")])
-    kb.append([InlineKeyboardButton("🔙 الوحدات", callback_data=f"ales:{cid}")])
-    await swap(qry, f"📖 إدارة الدروس — {len(rows)} درس\nاختر تعديل العنوان أو النص أو الحذف.",
-               InlineKeyboardMarkup(kb))
+    for m in modules_of(cid):
+        kb.append([InlineKeyboardButton(f"📦 إلى «{m['title'][:30]}»", callback_data=f"lmvto:{cid}:{lid}:{m['id']}")])
+    kb.append([InlineKeyboardButton("📖 إلى «دروس بلا وحدة»", callback_data=f"lmvto:{cid}:{lid}:0")])
+    cur_mod = (q("SELECT module_id FROM lessons WHERE id=?", (lid,), "one") or {"module_id": 0})["module_id"] or 0
+    kb.append([InlineKeyboardButton("إلغاء", callback_data=f"amod:{cid}:{cur_mod}")])
+    await swap(qry, ui.admin_card_html("نقل درس", lesson["title"] if lesson else "",
+                ["اختر الوحدة الهدف — تقدم الطلاب في الدرس يبقى محفوظاً كما هو."]),
+               InlineKeyboardMarkup(kb), parse_mode=ParseMode.HTML)
+
+
+async def lmvto_cb(update: Update, context: ContextTypes.DEFAULT_TYPE):
+    """تنفيذ النقل: lmvto:<cid>:<lid>:<mid>."""
+    qry = update.callback_query
+    await qry.answer()
+    try: _, cid, lid, mid = qry.data.split(":"); cid=int(cid); lid=int(lid); mid=int(mid)
+    except Exception: return
+    if not _can_manage_course(qry.from_user.id, cid):
+        await qry.answer("لا تملك صلاحية هذه الدورة", show_alert=True); return
+    if mid:
+        target = q("SELECT id FROM course_modules WHERE id=? AND course_id=?", (mid, cid), "one")
+        if not target:
+            await qry.answer("الوحدة غير موجودة", show_alert=True); return
+    pos = next_lesson_position(cid)
+    q("UPDATE lessons SET module_id=?, position=? WHERE id=? AND course_id=?",
+      (mid if mid else None, pos, lid, cid))
+    alog(qry.from_user.id, "lesson_move", f"lesson:{lid}", f"إلى وحدة {mid or 'بلا وحدة'}")
+    await _amod_render(qry, cid, mid)
+
+
+async def mord_cb(update: Update, context: ContextTypes.DEFAULT_TYPE):
+    """ترتيب الوحدات: mord:<cid>:<mid>:<up|down>."""
+    qry = update.callback_query
+    await qry.answer()
+    try: _, cid, mid, direction = qry.data.split(":"); cid=int(cid); mid=int(mid)
+    except Exception: return
+    if not _can_manage_course(qry.from_user.id, cid):
+        await qry.answer("لا تملك صلاحية هذه الدورة", show_alert=True); return
+    mods = modules_of(cid)
+    ids = [m["id"] for m in mods]
+    if mid not in ids:
+        return
+    idx = ids.index(mid)
+    j = idx - 1 if direction == "up" else idx + 1
+    if 0 <= j < len(ids):
+        ids[idx], ids[j] = ids[j], ids[idx]
+        with tx() as con:
+            for pos, ident in enumerate(ids):
+                con.execute("UPDATE course_modules SET position=? WHERE id=?", (pos, ident))
+        alog(qry.from_user.id, "module_reorder", f"module:{mid}", f"موضع {idx}→{j}")
+    text, kb = _ales_view(cid)
+    await swap(qry, text, kb, parse_mode=ParseMode.HTML)
+
+
+async def cprev_cb(update: Update, context: ContextTypes.DEFAULT_TYPE):
+    """معاينة الدورة كما تظهر للطالب (قراءة فقط)."""
+    qry = update.callback_query
+    await qry.answer()
+    try: cid = int(qry.data.split(":", 1)[1])
+    except Exception: return
+    course = course_by_id(cid)
+    if not _can_manage_course(qry.from_user.id, course):
+        await qry.answer("لا تملك صلاحية هذه الدورة", show_alert=True); return
+    ctx = _course_ctx(course)
+    html = ui.course_card_html(course, ctx)
+    kb = InlineKeyboardMarkup([[InlineKeyboardButton("🔙 استوديو المحتوى", callback_data=f"ales:{cid}")]])
+    await swap(qry, html + "\n\n<i>👁 هذه معاينة بأسلوب الطالب — أزرار التنفيذ تعمل لحساب الطالب فقط.</i>",
+               kb, parse_mode=ParseMode.HTML)
 
 
 async def lview_cb(update: Update, context: ContextTypes.DEFAULT_TYPE):
@@ -9114,15 +9341,12 @@ async def admin_system(update: Update, context: ContextTypes.DEFAULT_TYPE):
 
 
 async def bkup_cb(update: Update, context: ContextTypes.DEFAULT_TYPE):
+    """زر النسخ الاحتياطي القديم — يفتح الآن خزنة النسخ الاحتياطي الكاملة (V13.6)."""
     qry = update.callback_query
     await qry.answer()
     if not is_admin(qry.from_user.id):
         return
-    path = backup_db("manual")
-    if path and os.path.getsize(path) < 45 * 1024 * 1024:
-        await context.bot.send_document(qry.from_user.id, open(path, "rb"), caption="💾 نسخة احتياطية كاملة")
-    else:
-        await qry.message.reply_text("💾 أُنشئت النسخة في مجلد backups على السيرفر.")
+    await _backup_panel(qry, is_callback=True)
 
 
 async def errlog_cb(update: Update, context: ContextTypes.DEFAULT_TYPE):
@@ -9137,6 +9361,523 @@ async def errlog_cb(update: Update, context: ContextTypes.DEFAULT_TYPE):
                                      or "السجل فارغ.")
     except Exception as exc:
         await qry.message.reply_text(f"تعذر قراءة السجل: {exc}")
+
+
+# =====================================================================
+# 🛡️ النسخ الاحتياطي والاستعادة — خزنة سيادية داخل البوت (للإدارة العليا فقط)
+# =====================================================================
+BACKUP_UPLOAD_FLAG = "bk_wait_zip"
+
+
+def _backup_list_rows():
+    """قائمة النسخ المحفوظة (الأحدث أولاً) مع أحجامها."""
+    rows = []
+    if os.path.isdir(BACKUP_DIR):
+        for name in sorted(os.listdir(BACKUP_DIR), reverse=True):
+            p = os.path.join(BACKUP_DIR, name)
+            if name.startswith("LAMHAH_FULL_BACKUP_") and name.endswith(".zip") and os.path.isfile(p):
+                rows.append(("full", name, os.path.getsize(p)))
+            elif name.startswith("lamhah_") and name.endswith(".json") and os.path.isfile(p):
+                rows.append(("db", name, os.path.getsize(p)))
+    return rows
+
+
+def _backup_stats():
+    rows = _backup_list_rows()
+    full = [r for r in rows if r[0] == "full"]
+    latest = full[0][1] if full else (rows[0][1] if rows else "—")
+    return {"count": len(rows), "fulls": len(full), "latest": latest}
+
+
+def _fmt_size(n):
+    return f"{n / (1024 * 1024):.2f} MB" if n >= 1024 * 1024 else f"{max(1, n // 1024)} KB"
+
+
+async def _backup_panel(update_or_qry, is_callback=False):
+    stats = _backup_stats()
+    text = ui.backup_panel_html(stats)
+    rows = [
+        [InlineKeyboardButton("💾 نسخة كاملة جديدة (مشروع+قاعدة)", callback_data="bkfull")],
+        [InlineKeyboardButton("🗄 نسخة قاعدة البيانات فقط", callback_data="bkdb")],
+        [InlineKeyboardButton("📋 النسخ السابقة", callback_data="bklist")],
+        [InlineKeyboardButton("📤 استعادة من ملف مرفوع", callback_data="bkupl")],
+        [InlineKeyboardButton("🔄 تحديث اللوحة", callback_data="bksys")],
+    ]
+    kb = InlineKeyboardMarkup(rows)
+    if is_callback:
+        await swap(update_or_qry, text, kb, parse_mode=ParseMode.HTML)
+    else:
+        await update_or_qry.message.reply_text(text, reply_markup=kb, parse_mode=ParseMode.HTML)
+
+
+async def backup_panel_view(update, context):
+    """نقطة الدخول من أزرار الرد — الإدارة العليا فقط (الحماية في الداشبورد + هنا)."""
+    if not is_admin(update.effective_user.id):
+        await update.message.reply_text("⛔ هذه الخزنة للمدير الأساسي فقط.")
+        return
+    alog(update.effective_user.id, "backup_panel", "", "فتح خزنة النسخ الاحتياطي")
+    await _backup_panel(update, is_callback=False)
+
+
+async def bksys_cb(update: Update, context: ContextTypes.DEFAULT_TYPE):
+    qry = update.callback_query
+    await qry.answer()
+    if not is_admin(qry.from_user.id):
+        await qry.answer("للمدير الأساسي فقط", show_alert=True)
+        return
+    await _backup_panel(qry, is_callback=True)
+
+
+async def bkfull_cb(update: Update, context: ContextTypes.DEFAULT_TYPE):
+    """إنشاء نسخة ZIP كاملة وإرسالها للإدارة مباشرة."""
+    qry = update.callback_query
+    await qry.answer("⚙️ جارٍ بناء النسخة الكاملة… قد يستغرق دقيقة", show_alert=False)
+    if not is_admin(qry.from_user.id):
+        return
+    try:
+        await qry.message.reply_text("⏳ يُبنى الأرشيف الآن: ملفات المشروع + لقطة القاعدة + الوسائط + التحقق…")
+        zip_path, report = await asyncio.to_thread(
+            lbackup.build_full_backup, APP_ROOT, BACKUP_DIR, CERT_DIR, VERSION, ADMIN_ID)
+    except Exception as exc:
+        log.exception("فشل بناء النسخة الكاملة")
+        await qry.message.reply_text(ui.alert_card_html(
+            "danger", "فشل إنشاء النسخة الاحتياطية",
+            [f"السبب: {ui.esc(exc)}"],
+            ["لم يُنشأ أرشيف ناقص — حاول مجدداً أو تحقق من مساحة التخزين."]), parse_mode=ParseMode.HTML)
+        return
+    alog(ADMIN_ID, "backup_full", report["name"],
+         f"حجم: {report['size']}؛ ملفات: {report.get('files', 0)}؛ تحقق: {report['verified']}")
+    await qry.message.reply_text(ui.backup_report_html(report), parse_mode=ParseMode.HTML)
+    # إرسال الملف مباشرة (أو أجزاؤه إن تجاوز حد تيليجرام)
+    try:
+        parts = await asyncio.to_thread(lbackup.split_for_telegram, zip_path, BACKUP_DIR)
+        if len(parts) > 1:
+            await qry.message.reply_text(
+                f"📦 النسخة أكبر من حد تيليجرام — أُرسلت في {len(parts)} أجزاء ثنائية "
+                "مع ملف دليل إعادة التجميع.")
+            for part in parts:
+                await context.bot.send_document(qry.from_user.id, open(part, "rb"))
+        else:
+            with open(zip_path, "rb") as fh:
+                await context.bot.send_document(
+                    qry.from_user.id, fh,
+                    filename=os.path.basename(zip_path),
+                    caption="🛡 نسخة احتياطية كاملة — احتفظ بها خارج الاستضافة.")
+    except Exception as exc:
+        log.warning("تعذر إرسال ملف النسخة: %s", exc)
+        await qry.message.reply_text(
+            f"💾 النسخة محفوظة على السيرفر: {os.path.basename(zip_path)} (تعذر الإرسال: {exc})")
+
+
+async def bkdb_cb(update: Update, context: ContextTypes.DEFAULT_TYPE):
+    qry = update.callback_query
+    await qry.answer()
+    if not is_admin(qry.from_user.id):
+        return
+    path = await asyncio.to_thread(backup_db, "manual")
+    if not path:
+        await qry.message.reply_text("❌ تعذر إنشاء نسخة القاعدة.")
+        return
+    ok, msg = backup_integrity(path)
+    alog(ADMIN_ID, "backup_db", os.path.basename(path), msg)
+    with open(path, "rb") as fh:
+        await context.bot.send_document(qry.from_user.id, fh,
+                                        filename=os.path.basename(path),
+                                        caption=f"🗄 نسخة قاعدة البيانات — {msg}")
+
+
+async def bklist2_cb(update: Update, context: ContextTypes.DEFAULT_TYPE):
+    qry = update.callback_query
+    await qry.answer()
+    if not is_admin(qry.from_user.id):
+        return
+    rows = _backup_list_rows()
+    if not rows:
+        await qry.message.reply_text("لا توجد نسخ محفوظة بعد. أنشئ نسختك الأولى من اللوحة.")
+        return
+    kb = []
+    lines = []
+    for kind, name, size in rows[:12]:
+        icon = "📦" if kind == "full" else "🗄"
+        lines.append(f"{icon} <code>{ui.esc(name)}</code> · {_fmt_size(size)}")
+        kb.append([InlineKeyboardButton(f"⬇️ تنزيل {name[-22:]}", callback_data=f"bkdl:{name}"),
+                   InlineKeyboardButton("🔎", callback_data=f"bkinfo:{name}"),
+                   InlineKeyboardButton("🧪", callback_data=f"bkchk:{name}")])
+    kb.append([InlineKeyboardButton("🔙 لوحة الخزنة", callback_data="bksys")])
+    await swap(qry, ui.admin_card_html(
+        "النسخ المحفوظة", f"{len(rows)} نسخة — الأحدث أولاً",
+        lines,
+        [("🧭 الأزرار", ["⬇️ تنزيل النسخة • 🔎 معلوماتها التفصيلية • 🧪 فحص سلامتها كاملاً",
+                        "🧪 يفحص ZIP + SHA256 + لقطة القاعدة قبل أي استخدام."])]),
+        InlineKeyboardMarkup(kb), parse_mode=ParseMode.HTML)
+
+
+async def bkdl_cb(update: Update, context: ContextTypes.DEFAULT_TYPE):
+    qry = update.callback_query
+    await qry.answer()
+    if not is_admin(qry.from_user.id):
+        return
+    name = os.path.basename((qry.data or "").split(":", 1)[1])
+    path = os.path.join(BACKUP_DIR, name)
+    if not os.path.isfile(path):
+        await qry.answer("الملف غير موجود", show_alert=True)
+        return
+    alog(ADMIN_ID, "backup_download", name, "")
+    await context.bot.send_document(qry.from_user.id, open(path, "rb"), filename=name,
+                                    caption=f"⬇️ {name} ({_fmt_size(os.path.getsize(path))})")
+
+
+async def bkinfo_cb(update: Update, context: ContextTypes.DEFAULT_TYPE):
+    qry = update.callback_query
+    await qry.answer()
+    if not is_admin(qry.from_user.id):
+        return
+    name = os.path.basename((qry.data or "").split(":", 1)[1])
+    path = os.path.join(BACKUP_DIR, name)
+    if not os.path.isfile(path):
+        await qry.answer("الملف غير موجود", show_alert=True)
+        return
+    if name.endswith(".zip"):
+        await swap(qry, bkinfo_summary_html(path), InlineKeyboardMarkup(
+            [[InlineKeyboardButton("🧪 فحص سلامة كامل", callback_data=f"bkchk:{name}")],
+             [InlineKeyboardButton("🔙 القائمة", callback_data="bklist")]]), parse_mode=ParseMode.HTML)
+    else:
+        ok, msg = backup_integrity(path)
+        await swap(qry, ui.admin_card_html("معلومات نسخة القاعدة", name,
+                    [f"الحجم: {_fmt_size(os.path.getsize(path))}", f"الفحص: {ui.esc(msg)}"]),
+                    InlineKeyboardMarkup([[InlineKeyboardButton("🔙 القائمة", callback_data="bklist")]]),
+                    parse_mode=ParseMode.HTML)
+
+
+def bkinfo_summary_html(zip_path):
+    """ملخص معلومات النسخة بصيغة HTML فاخرة."""
+    ok, info = lbackup.verify_backup_zip(zip_path)
+    man = info.get("manifest") or {}
+    state = "✅ سليمة وجاهزة" if ok else "❌ فاشلة"
+    return ui.admin_card_html(
+        "بطاقة النسخة الاحتياطية", os.path.basename(zip_path),
+        [f"⚖ الحجم: {info.get('size', 0) / (1024 * 1024):.2f} MB",
+         f"🕰 الإنشاء: {ui.esc(man.get('created_at', '—'))}",
+         f"🏷 إصدار النسخة: {ui.esc(man.get('version', '—'))}",
+         f"🗄 القاعدة: <b>{info.get('db_tables', 0)}</b> جدول · <b>{info.get('db_rows', 0)}</b> صف",
+         f"🗂 ملفات المشروع: {man.get('files', 0)} · 🖼 شهادات: {man.get('media_pdfs', 0)}",
+         f"🔐 الفحص الشامل: <b>{state}</b>"],
+        [("⚠️ الأخطاء", ["• " + ui.esc(e) for e in info.get("errors", [])]) ] if not ok else None,
+        "لا استعادة قبل فحص سليم")
+
+
+async def bkchk_cb(update: Update, context: ContextTypes.DEFAULT_TYPE):
+    """فحص سلامة كامل للنسخة (ZIP + SHA256 + لقطة القاعدة)."""
+    qry = update.callback_query
+    await qry.answer("🧪 يفحص الآن…", show_alert=False)
+    if not is_admin(qry.from_user.id):
+        return
+    name = os.path.basename((qry.data or "").split(":", 1)[1])
+    path = os.path.join(BACKUP_DIR, name)
+    if not os.path.isfile(path):
+        await qry.answer("الملف غير موجود", show_alert=True)
+        return
+    ok, info = await asyncio.to_thread(lbackup.verify_backup_zip, path)
+    man = info.get("manifest") or {}
+    alog(ADMIN_ID, "backup_check", name, "سليمة" if ok else "فاشلة")
+    await swap(qry, ui.backup_report_html({
+        "name": name, "size": f"{info.get('size', 0) / (1024 * 1024):.2f} MB",
+        "created": man.get("created_at", "—"), "verified": ok,
+        "db_status": f"{info.get('db_tables', 0)} جدول · {info.get('db_rows', 0)} صف",
+        "files": man.get("files", 0), "media": f"{man.get('media_pdfs', 0)} PDF",
+        "notes": info.get("errors", []) or ["كل الفحوص ناجحة: ZIP سليم، بصمات SHA256 مطابقة، لقطة القاعدة كاملة."],
+    }), parse_mode=ParseMode.HTML)
+
+
+# ------------------------- الاستعادة -------------------------
+async def bkupl_cb(update: Update, context: ContextTypes.DEFAULT_TYPE):
+    qry = update.callback_query
+    await qry.answer()
+    if not is_admin(qry.from_user.id):
+        await qry.answer("للمدير الأساسي فقط", show_alert=True)
+        return
+    context.user_data[BACKUP_UPLOAD_FLAG] = True
+    await qry.message.reply_text(
+        "📤 أرسل الآن ملف النسخة الاحتياطية ZIP (أو لقطة قاعدة JSON).\n"
+        "سأفحصها شاملاً قبل أي استعادة — ولن يلمس أي شيء حتى تأكيدك المزدوج.\n"
+        "اكتب «إلغاء» لإلغاء وضع الاستقبال.")
+
+
+async def bkupl_cancel_cb(update: Update, context: ContextTypes.DEFAULT_TYPE):
+    qry = update.callback_query
+    await qry.answer()
+    context.user_data.pop(BACKUP_UPLOAD_FLAG, None)
+    try:
+        await qry.message.edit_text("أُلغي وضع استقبال ملف الاستعادة.")
+    except Exception:
+        pass
+
+
+
+
+async def _handle_backup_upload(update, context) -> bool:
+    """اعتراض ملف ZIP/JSON المرفوع من الإدارة أثناء وضع الاستقبال. يرجع True إذا عولج."""
+    msg = update.message
+    ud = context.user_data
+    uid = update.effective_user.id
+    if not ud.get(BACKUP_UPLOAD_FLAG):
+        return False
+    if not is_admin(uid):
+        ud.pop(BACKUP_UPLOAD_FLAG, None)
+        return False
+    if not msg.document:
+        if (msg.text or "").strip() in CANCEL_WORDS:
+            ud.pop(BACKUP_UPLOAD_FLAG, None)
+            await msg.reply_text("أُلغي وضع استقبال ملف الاستعادة.")
+            return True
+        await msg.reply_text("أرسل ملفاً واحداً بصيغة ZIP (نسخة كاملة) أو JSON (لقطة قاعدة).")
+        return True
+    doc = msg.document
+    fname = doc.file_name or ""
+    size = doc.file_size or 0
+    if size > lbackup.MAX_UPLOAD_BYTES:
+        await msg.reply_text(f"❌ الملف أكبر من الحد الآمن ({size / (1024 * 1024):.0f} MB).")
+        return True
+    dest_dir = os.path.join(tempfile.gettempdir(),
+                            f"lamhah_restore_{datetime.now().strftime('%Y%m%d_%H%M%S')}")
+    os.makedirs(dest_dir, exist_ok=True)
+    dest = os.path.join(dest_dir, os.path.basename(fname) or "upload.zip")
+    try:
+        tg_file = await doc.get_file()
+        await tg_file.download_to_drive(dest)
+    except Exception as exc:
+        await msg.reply_text(f"❌ تعذر تنزيل الملف: {exc}")
+        return True
+    ud.pop(BACKUP_UPLOAD_FLAG, None)
+    ud["bk_restore_path"] = dest
+    alog(uid, "restore_upload", os.path.basename(dest), f"{size} بايت")
+    await _restore_wizard(msg, context, dest)
+    return True
+
+
+async def _restore_wizard(target_msg, context, path):
+    """خطوة 1: فحص النسخة وعرض ملخصها مع خيارات الاستعادة (بلا أي تنفيذ)."""
+    if path.endswith(".json"):
+        ok, info = await asyncio.to_thread(backup_integrity, path)
+        text = ui.admin_card_html("لقطة قاعدة بيانات", os.path.basename(path),
+                                  [f"الحجم: {_fmt_size(os.path.getsize(path))}",
+                                   f"الفحص: {'✅ سليمة' if ok else '❌ ' + ui.esc(info)}"],
+                                  ["الاستعادة تستبدل محتوى كل جداول القاعدة الحالية داخل معاملة واحدة.",
+                                   "تُنشأ نسخة أمان تلقائياً قبل التنفيذ."])
+        kb = [[InlineKeyboardButton("🚨 متابعة استعادة القاعدة", callback_data="bkrstjson:1")],
+              [InlineKeyboardButton("✖️ إلغاء", callback_data="bkrst:cancel")]] if ok else None
+        await target_msg.reply_text(text, reply_markup=kb, parse_mode=ParseMode.HTML)
+        return
+    ok, info = await asyncio.to_thread(lbackup.verify_backup_zip, path)
+    man = info.get("manifest") or {}
+    ver = man.get("version", "—")
+    same_ver = (ver == VERSION)
+    token = f"{abs(hash(path + str(int(datetime.now().timestamp() // 3600)))) % 99999:05d}"
+    context.user_data["bk_restore_token"] = token
+    context.user_data["bk_restore_versions_ok"] = same_ver
+    warn = []
+    if not ok:
+        warn.extend("• " + ui.esc(e) for e in info.get("errors", []))
+    elif not same_ver:
+        warn.append(f"• إصدار النسخة ({ui.esc(ver)}) يختلف عن إصدار النظام الحالي ({VERSION}).")
+        warn.append("• سيُسمح افتراضياً باستعادة البيانات والوسائط فقط؛ كود المشروع لن يُستبدل إلا بخيار صريح.")
+    lines = [f"🏷 إصدار النسخة: {ui.esc(ver)} (الحالي: {VERSION})",
+             f"🗄 القاعدة: <b>{info.get('db_tables', 0)}</b> جدول · <b>{info.get('db_rows', 0)}</b> صف",
+             f"🗂 ملفات المشروع داخل النسخة: {man.get('files', 0)}",
+             f"🔐 الفحص الشامل: {'✅ سليم' if ok else '❌ فاشل'}"]
+    text = ui.admin_card_html("فحص النسخة قبل الاستعادة", os.path.basename(path), lines,
+                              [("⚠️ تنبيهات", warn)] if warn else
+                              [("📌 ماذا سيحدث عند الاستعادة الكاملة؟",
+                                ["1) نسخة أمان كاملة من الوضع الحالي تُنشأ أولاً.",
+                                 "2) بيانات القاعدة تُستبدل ذرّياً (كل الجداول) — بعد تأكيدك.",
+                                 "3) ملفات المشروع تُدمج دون حذف، مع نسخة rollback وفحص بناء.",
+                                 "4) مطلوب إعادة تشغيل البوت بعد اكتمالها."])],
+                              "التأكيد المزدوج مطلوب — لا تنفيذ بدون زر التأكيد")
+    base = os.path.basename(path)
+    if not ok:
+        kb = [[InlineKeyboardButton("✖️ إلغاء", callback_data="bkrst:cancel")]]
+    else:
+        kb = [
+            [InlineKeyboardButton("🧪 استعادة تجريبية (مخطط معزول — آمنة تماماً)", callback_data=f"bkrtest:{base}")],
+            [InlineKeyboardButton("🗄 استعادة البيانات فقط (قاعدة+وسائط)", callback_data=f"bkrdo:{base}:data:{token}")],
+            [InlineKeyboardButton("🚨 استعادة كاملة (بيانات+ملفات المشروع)", callback_data=f"bkrdo:{base}:full:{token}")],
+            [InlineKeyboardButton("✖️ إلغاء", callback_data="bkrst:cancel")],
+        ]
+    await target_msg.reply_text(text, reply_markup=kb, parse_mode=ParseMode.HTML)
+
+
+async def bkrst_cb(update: Update, context: ContextTypes.DEFAULT_TYPE):
+    """بدء معالج الاستعادة من نسخة محفوظة على السيرفر (bkrst:<name> / bkrst:cancel)."""
+    qry = update.callback_query
+    await qry.answer()
+    if not is_admin(qry.from_user.id):
+        return
+    arg = (qry.data or "").split(":", 1)[1] if ":" in (qry.data or "") else ""
+    if arg == "cancel":
+        context.user_data.pop("bk_restore_path", None)
+        context.user_data.pop("bk_restore_token", None)
+        await qry.message.edit_text("أُلغيت الاستعادة — لم يُغيَّر أي شيء.")
+        return
+    path = os.path.join(BACKUP_DIR, os.path.basename(arg))
+    if not os.path.isfile(path):
+        await qry.answer("الملف غير موجود", show_alert=True)
+        return
+    context.user_data["bk_restore_path"] = path
+    await _restore_wizard(qry.message, context, path)
+
+
+async def bkrtest_cb(update: Update, context: ContextTypes.DEFAULT_TYPE):
+    """استعادة تجريبية إلى مخطط PostgreSQL معزول — تثبت صحة اللقطة دون المساس بالحية."""
+    qry = update.callback_query
+    await qry.answer("🧪 تجري الآن الاستعادة التجريبية…", show_alert=False)
+    if not is_admin(qry.from_user.id):
+        return
+    base = os.path.basename((qry.data or "").split(":", 1)[1])
+    path = context.user_data.get("bk_restore_path") or os.path.join(BACKUP_DIR, base)
+    if not os.path.isfile(path):
+        await qry.answer("الملف غير موجود", show_alert=True)
+        return
+    try:
+        extract_dir = tempfile.mkdtemp(prefix="lamhah_restore_")
+        await asyncio.to_thread(lbackup.safe_extract, path, extract_dir)
+        db_json = os.path.join(extract_dir, "database", "lamhah_db.json")
+        schema = f"lamhah_restore_test_{datetime.now().strftime('%Y%m%d_%H%M%S')}"
+        done, res = await asyncio.to_thread(lbackup.restore_db_from_json, db_json, schema, True)
+        if not done:
+            await qry.message.reply_text(ui.alert_card_html("danger", "فشلت الاستعادة التجريبية",
+                                        [ui.esc(str(res))]), parse_mode=ParseMode.HTML)
+            return
+        import psycopg
+        counts = {}
+        with psycopg.connect(os.getenv("DATABASE_URL"), sslmode="require") as con:
+            with con.cursor() as cur:
+                for t in ("students", "courses", "lessons", "enrollments", "certificates"):
+                    cur.execute(f'SELECT count(*) FROM "{schema}"."{t}"')
+                    counts[t] = cur.fetchone()[0]
+        await asyncio.to_thread(lbackup.drop_test_schema, schema)
+        await qry.message.reply_text(ui.restore_report_html({
+            "title": "استعادة تجريبية على مخطط معزول — نجحت بالكامل",
+            "verify": "✅ الفحص الشامل سليم",
+            "dryrun": f"✅ أعيدت {res['tables']} جدولاً و {res['rows']} صفاً في مخطط {schema} ثم حُذف المخطط",
+            "safety": "— (تجريبية، لا نسخة أمان مطلوبة)",
+            "db": "لم تُمس القاعدة الحية إطلاقاً",
+            "files": "لم تُمس ملفات السيرفر",
+            "post": f"عينات: طلاب={counts.get('students')} · دورات={counts.get('courses')} · دروس={counts.get('lessons')} · تسجيلات={counts.get('enrollments')} · شهادات={counts.get('certificates')}",
+            "notes": ["هذا الدليل يثبت أن اللقطة قابلة للاستعادة فعلياً قبل أي استعادة حية."],
+        }), parse_mode=ParseMode.HTML)
+        alog(ADMIN_ID, "restore_dryrun", base, f"مخطط {schema} نجح")
+    except Exception as exc:
+        log.exception("فشلت الاستعادة التجريبية")
+        await qry.message.reply_text(ui.alert_card_html(
+            "danger", "فشلت الاستعادة التجريبية", [f"السبب: {ui.esc(exc)}"],
+            ["القاعدة الحية لم تُمس بشيء."]), parse_mode=ParseMode.HTML)
+
+
+async def bkrstjson_cb(update: Update, context: ContextTypes.DEFAULT_TYPE):
+    """استعادة لقطة JSON (قاعدة فقط) — نسخة أمان أولاً ثم تنفيذ ذرّي."""
+    qry = update.callback_query
+    await qry.answer("🗄 تجري الاستعادة…", show_alert=False)
+    if not is_admin(qry.from_user.id):
+        return
+    path = context.user_data.get("bk_restore_path")
+    if not path or not os.path.isfile(path):
+        await qry.message.reply_text("انتهت جلسة الاستعادة — أعد إرسال الملف.")
+        return
+    safety = await asyncio.to_thread(backup_db, "before_restore")
+    if not safety:
+        await qry.message.reply_text("❌ تعذر إنشاء نسخة الأمان — أُلغيت الاستعادة دون تغيير.")
+        return
+    done, rmsg = await asyncio.to_thread(_pg_restore_json, path)
+    if done:
+        alog(ADMIN_ID, "restore_db_json", os.path.basename(path), f"أمان: {os.path.basename(safety)}")
+    await qry.message.reply_text(ui.restore_report_html({
+        "title": "استعادة لقطة قاعدة البيانات",
+        "verify": "✅",
+        "dryrun": "—",
+        "safety": os.path.basename(safety),
+        "db": "✅ نجحت ذرّياً" if done else f"❌ {ui.esc(rmsg)} — تراجع كامل",
+        "files": "لم تُمس",
+        "post": "تحقق سريع: الإدارة موجودة وسليمة" if done else "—",
+        "notes": [] if done else ["القاعدة عادت لحالتها السابقة تلقائياً عند الفشل."],
+    }), parse_mode=ParseMode.HTML)
+
+
+async def bkrdo_cb(update: Update, context: ContextTypes.DEFAULT_TYPE):
+    """الاستعادة الحقيقية: تأكيد مزدوج (توكن) → نسخة أمان → قاعدة + ملفات → تحقق → تقرير."""
+    qry = update.callback_query
+    await qry.answer("🚨 تجري الاستعادة الكاملة…", show_alert=False)
+    if not is_admin(qry.from_user.id):
+        return
+    parts = (qry.data or "").split(":")  # bkrdo:<name>:<full|data>:<token>
+    if len(parts) != 4:
+        await qry.answer("طلب غير صالح", show_alert=True)
+        return
+    _, name, mode, token = parts
+    expected = context.user_data.get("bk_restore_token")
+    if not expected or token != expected:
+        await qry.message.reply_text("⛔ انتهت جلسة التأكيد أو التوكن غير مطابق — ابدأ من جديد (حماية من الضغط الخاطئ).")
+        return
+    path = context.user_data.get("bk_restore_path") or os.path.join(BACKUP_DIR, os.path.basename(name))
+    if not os.path.isfile(path):
+        await qry.message.reply_text("الملف غير موجود — أعد البدء.")
+        return
+    status = await qry.message.reply_text("🛟 1/5: إنشاء نسخة أمان كاملة من الوضع الحالي…")
+    try:
+        safety_zip, safety_report = await asyncio.to_thread(
+            lbackup.build_full_backup, APP_ROOT, BACKUP_DIR, CERT_DIR, VERSION, ADMIN_ID)
+        if not safety_report.get("verified"):
+            await status.edit_text("❌ نسخة الأمان فشلت في التحقق — أُلغيت الاستعادة بالكامل. لا شيء تغيّر.")
+            return
+        alog(ADMIN_ID, "restore_safety", os.path.basename(safety_zip), "قبل الاستعادة")
+        await status.edit_text("🔍 2/5: إعادة فحص شامل للنسخة المراد استعادتها…")
+        ok, info = await asyncio.to_thread(lbackup.verify_backup_zip, path)
+        if not ok:
+            await status.edit_text("❌ فشل الفحص النهائي للنسخة — أُلغيت الاستعادة. لا شيء تغيّر.\n" +
+                                   "\n".join(info.get("errors", [])))
+            return
+        await status.edit_text("🗄 3/5: استعادة قاعدة البيانات داخل معاملة واحدة ذرّية…")
+        extract_dir = tempfile.mkdtemp(prefix="lamhah_restore_")
+        await asyncio.to_thread(lbackup.safe_extract, path, extract_dir)
+        db_json = os.path.join(extract_dir, "database", "lamhah_db.json")
+        db_done, db_res = await asyncio.to_thread(lbackup.restore_db_from_json, db_json, "public")
+        if not db_done:
+            await status.edit_text(f"❌ فشلت استعادة القاعدة وتراجعت كاملة تلقائياً: {db_res}\n"
+                                   f"نسخة الأمان: {os.path.basename(safety_zip)}")
+            return
+        await status.edit_text("🗂 4/5: استعادة ملفات المشروع والوسائط (دمج آمن + rollback)…")
+        include_code = (mode == "full") and context.user_data.get("bk_restore_versions_ok", False)
+        fres = await asyncio.to_thread(lbackup.restore_project_files,
+                                       extract_dir, APP_ROOT, CERT_DIR, include_code)
+        await status.edit_text("✅ 5/5: التحقق النهائي من سلامة البيانات…")
+        app._validate_persistent_runtime_storage()
+        adm = get_student(ADMIN_ID)
+        post_ok = bool(adm and (adm["role"] or "") == "admin")
+        fres_note = []
+        if fres.get("replaced"):
+            fres_note.append(f"استُبدل {fres['replaced']} ملفاً (rollback محفوظ في {fres['rollback_dir']})")
+        if fres.get("broken"):
+            fres_note.append("ملفات ببناء خاطئ عادت للنسخة السابقة تلقائياً: " + ", ".join(fres["broken"]))
+        if mode == "full" and not context.user_data.get("bk_restore_versions_ok", False):
+            fres_note.append("اختلاف الإصدار: كود المشروع لم يُستبدل (بيانات ووسائط فقط).")
+        alog(ADMIN_ID, "restore_full", os.path.basename(path),
+             f"وضع:{mode}؛ قاعدة:نجحت؛ ملفات:{fres['copied']}؛ إدارة:{'سليمة' if post_ok else '⚠️'}")
+        await status.edit_text(ui.restore_report_html({
+            "title": "استعادة كاملة — مكتملة",
+            "verify": "✅ سليم",
+            "dryrun": "—",
+            "safety": os.path.basename(safety_zip),
+            "db": f"✅ أعيدت {db_res['tables'] if isinstance(db_res, dict) else '?'} جدولاً ذرّياً",
+            "files": f"نُسخ {fres['copied']} · استُبدل {fres['replaced']} · تجاهل {fres['skipped']}",
+            "post": "✅ المخطط والإدارة سليمان بعد الاستعادة" if post_ok else "⚠️ راجع حالة الإدارة يدوياً",
+            "notes": fres_note + ["🔄 أعد تشغيل البوت من Infrlo لتفعيل أي ملفات محدثة."],
+        }), parse_mode=ParseMode.HTML)
+    except Exception as exc:
+        log.exception("فشلت الاستعادة الكاملة")
+        await status.edit_text(ui.alert_card_html(
+            "danger", "توقفت الاستعادة بسبب خطأ",
+            [f"المرحلة فشلت فيها: {ui.esc(exc)}"],
+            ["القاعدة ذرّية: أي فشل فيها يعني تراجعاً كاملاً تلقائياً.",
+             "استخدم نسخة الأمان المذكورة في الرسائل السابقة عند الحاجة."]), parse_mode=ParseMode.HTML)
 
 
 async def setk_cb(update: Update, context: ContextTypes.DEFAULT_TYPE):
@@ -11146,7 +11887,7 @@ async def bkr_cb(update: Update, context: ContextTypes.DEFAULT_TYPE):
     fn = qry.data.split(":", 1)[1]
     kb = InlineKeyboardMarkup([
         [InlineKeyboardButton("⚠️ نعم، استعد الآن (استبدل القاعدة الحالية)", callback_data=f"bkr2:{fn}")],
-        [InlineKeyboardButton("🔙 تراجع", callback_data="bklist")]])
+        [InlineKeyboardButton("🔙 تراجع", callback_data="bklst")]])
     await qry.message.reply_text(
         f"♻️ استعادة النسخة {fn}؟\nسيُستبدل محتوى قاعدة البيانات الحالية كاملاً بمحتوى النسخة.\n"
         "💾 تُنشأ نسخة أمان من الوضع الحالي تلقائياً قبل الاستعادة.", reply_markup=kb)
@@ -11556,12 +12297,15 @@ def build_conversations(persist):
         {C_TITLE: [MessageHandler(filters.TEXT & ~filters.COMMAND, cc_title)],
          C_DESC: [CallbackQueryHandler(cc_desc_skip_cb, pattern=r"^ccdesc:skip$"),
                   MessageHandler(filters.TEXT & ~filters.COMMAND, cc_desc)],
+         C_GOALS: [CallbackQueryHandler(cc_goals_skip_cb, pattern=r"^ccgoals:skip$"),
+                   MessageHandler(filters.TEXT & ~filters.COMMAND, cc_goals)],
          C_PRICE: [CallbackQueryHandler(cc_price_choice_cb, pattern=r"^ccprice:(?:free|paid)$"),
                    MessageHandler(filters.TEXT & ~filters.COMMAND, cc_price)],
          C_LEVEL: [MessageHandler(filters.TEXT & ~filters.COMMAND, cc_level)],
          C_COVER: [CallbackQueryHandler(cc_cover_skip_cb, pattern=r"^cccover:skip$"),
                    MessageHandler(filters.PHOTO, cc_cover_media),
-                   MessageHandler(filters.TEXT & ~filters.COMMAND, cc_cover_text)]},
+                   MessageHandler(filters.TEXT & ~filters.COMMAND, cc_cover_text)],
+         C_CONFIRM: [CallbackQueryHandler(cc_finish_cb, pattern=r"^ccfin:(?:save|draft)$")]},
         persist))
     convs.append(_conv("lesson_add",
         [MessageHandler(filters.Regex(r"^➕ إضافة درس$"), la_start),
@@ -11679,7 +12423,10 @@ ADMIN_SECTION_BUTTONS = {
     "🏆 الشهادات والتقارير": ("الشهادات والتقارير", ("reports", "certs", "competitions"), [
         ["🏆 الشهادات", "🏁 المسابقات"], ["📊 التقارير", "🧾 سجل العمليات"], ["🔙 لوحة الإدارة"]]),
     "⚙️ النظام والأمان": ("النظام والأمان", "system", [
+        ["🛡️ النسخ الاحتياطي والاستعادة"],
         ["🛠 أدوات النظام", "🖥 تشغيل الأكاديمية"], ["🧾 سجل العمليات", "🛡 المشرفون"], ["🔙 لوحة الإدارة"]]),
+    "🛡️ النسخ الاحتياطي والاستعادة": ("خزنة النسخ الاحتياطي", "system", [
+        ["🛡️ فتح خزنة النسخ الاحتياطي"], ["🔙 لوحة الإدارة"]]),
 }
 
 async def admin_section_menu(update: Update, context: ContextTypes.DEFAULT_TYPE):
@@ -11720,6 +12467,7 @@ ADMIN_ACTIONS = {
     "🚫 المحظورون": banned_list_view, "🛡 المشرفون": admin_supervisors,
     "🧾 سجل العمليات": admin_auditlog, "🎟 الكوبونات": admin_coupons,
     "❓ الأسئلة الشائعة": admin_faq, "🏁 المسابقات": admin_competitions,
+    "🛡️ فتح خزنة النسخ الاحتياطي": backup_panel_view,
     # أسماء إنجليزية (اختيارية) لنفس الأقسام
     "👥 Students": admin_students, "🎓 Instructors": admin_instructors,
     "📚 Courses": admin_courses, "✅ Approvals": admin_pending_courses,
@@ -11741,6 +12489,7 @@ PERM_SECTIONS = {
     "📊 التقارير": "reports", "📚 المكتبة": "library", "🎫 الدعم الفني": "tickets",
     "🧾 سجل العمليات": "audit", "🎟 الكوبونات": "coupons", "❓ الأسئلة الشائعة": "faq",
     "🏁 المسابقات": "competitions", "🛡 المشرفون": "supervisors", "🛠 أدوات النظام": "system",
+    "🛡️ النسخ الاحتياطي والاستعادة": "system", "🛡️ فتح خزنة النسخ الاحتياطي": "system",
     "👥 Students": "students", "🎓 Instructors": "instructors", "📚 Courses": "courses",
     "✅ Approvals": "courses", "📝 Exams": "exams", "💳 Payments": "payments",
     "⚙️ Pay Settings": "payments", "💼 Memberships": "payments", "🎁 Referrals": "payments",
@@ -12597,6 +13346,9 @@ ROUTES = [
     ("icedit:", icedit_cb), ("medit:", module_edit_cb), ("mnew:", module_new_cb),
     ("mdel2:", module_delete_confirm_cb), ("mdel:", module_delete_cb),
     ("ledittitle:", lesson_edit_cb), ("leditcontent:", lesson_edit_cb),
+    # --- استوديو المحتوى: ترتيب + إخفاء + نقل + معاينة (V13.6) ---
+    ("lord:", lord_cb), ("lvis:", lvis_cb), ("lmvto:", lmvto_cb), ("lmv:", lmv_cb),
+    ("mord:", mord_cb), ("cprev:", cprev_cb),
     ("pappr:", pappr_cb), ("prej:", prej_cb), ("pview:", pview_cb),
     ("planf:", planf_cb), ("planc:", planc_cb), ("planview:", planview_cb),
     ("plannew", plannew_cb), ("subsadmin", subsadmin_cb), ("subpay", subpay_cb), ("subspreview:", subspreview_cb), ("subsplan:", subsplan_cb),
@@ -12615,6 +13367,11 @@ ROUTES = [
     ("revs:", revs_cb), ("rev:", rev_cb),
     ("liv:", liv_cb), ("enr:", enroll_cb), ("crs:", course_card_cb),
     ("bkup", bkup_cb), ("errlog", errlog_cb), ("sysinfo", sysinfo_cb), ("vac", vac_cb),
+    # --- خزنة النسخ الاحتياطي والاستعادة (V13.6) ---
+    ("bksys", bksys_cb), ("bkfull", bkfull_cb), ("bkdb", bkdb_cb), ("bklst", bklist2_cb),
+    ("bkdl:", bkdl_cb), ("bkinfo:", bkinfo_cb), ("bkchk:", bkchk_cb),
+    ("bkrstjson:", bkrstjson_cb), ("bkrtest:", bkrtest_cb), ("bkrdo:", bkrdo_cb),
+    ("bkupl", bkupl_cb), ("bkrst:", bkrst_cb), ("bkuplc", bkupl_cancel_cb),
     ("payset", payset_cb), ("noop", noop_cb), ("subsback", subsback_cb),
     ("vault:", vault_cb), ("dlreq:", download_request_cb),
     ("dldl:", download_deliver_cb), ("dladmin", download_admin_cb), ("dlreview:", download_review_cb),
@@ -12635,6 +13392,7 @@ ROUTE_PERM = {
     "v12certautotoggle": "certs",
     "exv:": "exams", "exsh:": "exams", "exsa:": "exams", "exaq:": "exams", "exd": "exams", "exatt:": "exams",
     "cedit:": "courses", "cseats:": "courses", "cregw:": "courses", "carch:": "courses", "cdel": "courses",
+    "lord:": "courses", "lvis:": "courses", "lmv": "courses", "mord:": "courses", "cprev:": "courses",
     "cprice:": "courses", "ccov:": "courses", "ctier:": "courses", "cpub:": "courses", "cappr:": "courses",
     "cpb": "courses", "acrs:": "courses",
     "tkt": "tickets", "tkta:": "tickets", "tktr:": "tickets", "tkreply:": "tickets",
@@ -12644,6 +13402,9 @@ ROUTE_PERM = {
     "insap:": "instructors", "insadd": "instructors", "insrate:": "instructors", "insdown:": "instructors",
     "insagree:": "instructors", "insok:": "instructors",
     "sup": "supervisors", "bk": "system", "vac": "system", "errlog": "system", "sysinfo": "system",
+    "bksys": "system", "bkfull": "system", "bkdb": "system", "bklist": "system",
+    "bkdl:": "system", "bkinfo:": "system", "bkchk:": "system", "bkrstjson:": "system",
+    "bkrtest:": "system", "bkrdo:": "system", "bkupl": "system", "bkrst:": "system",
     "ntlog": "system", "setk": "system", "cur": "payments", "rate": "payments", "pm": "payments",
 }
 
@@ -12837,11 +13598,21 @@ def register_handlers(app: Application, persist=False):
     log.info("سُجلت معالجات V5: %d محادثة + أوامر + وسائط + أزرار + قائمة", 7)
 
 
+def _pg_runtime_columns():
+    """ترحيل أعمدة التشغيل لوضع PostgreSQL (Idempotent — إضافي فقط ولا يمس البيانات)."""
+    import psycopg
+    with psycopg.connect(os.getenv("DATABASE_URL"), sslmode="require", autocommit=True) as con:
+        with con.cursor() as cur:
+            cur.execute("ALTER TABLE lessons ADD COLUMN IF NOT EXISTS is_published BIGINT NOT NULL DEFAULT 1")
+
+
 def _validate_persistent_runtime_storage():
     """Fail closed: validate the configured durable SQLite file or PostgreSQL schema."""
     if POSTGRES_MODE:
         # فحص شامل لمخطط PostgreSQL قبل أي تشغيل (إيقاف صريح عند النقص).
         _pg_validate_schema()
+        # ترحيل أعمدة التشغيل الإضافية (Idempotent).
+        _pg_runtime_columns()
         # ضمان صف حساب الإدارة (بدون لمس أي صف موجود ولا تخزين أسرار).
         _pg_ensure_admin()
         return

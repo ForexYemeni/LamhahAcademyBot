@@ -16,7 +16,8 @@ class CourseProgressTests(unittest.TestCase):
         self.db = sqlite3.connect(":memory:")
         self.db.row_factory = sqlite3.Row
         self.db.executescript("""
-            CREATE TABLE lessons(id INTEGER PRIMARY KEY, course_id INTEGER);
+            CREATE TABLE lessons(id INTEGER PRIMARY KEY, course_id INTEGER,
+                is_published INTEGER DEFAULT 1);
             CREATE TABLE lesson_progress(
                 student_id INTEGER, lesson_id INTEGER, course_id INTEGER,
                 completed_at TEXT
@@ -31,21 +32,21 @@ class CourseProgressTests(unittest.TestCase):
         self.db.close()
 
     def test_single_lesson_complete(self):
-        self.db.execute("INSERT INTO lessons VALUES(1,10)")
+        self.db.execute("INSERT INTO lessons VALUES(1,10,1)")
         self.db.execute("INSERT INTO lesson_progress VALUES(7,1,10,'2026-01-01')")
         self.assertEqual(course_progress(7,10), (1,1,100))
 
     def test_single_lesson_incomplete(self):
-        self.db.execute("INSERT INTO lessons VALUES(1,10)")
+        self.db.execute("INSERT INTO lessons VALUES(1,10,1)")
         self.assertEqual(course_progress(7,10), (0,1,0))
 
     def test_multiple_lessons(self):
-        self.db.executemany("INSERT INTO lessons VALUES(?,10)", [(1,), (2,), (3,)])
+        self.db.executemany("INSERT INTO lessons VALUES(?,10,1)", [(1,), (2,), (3,)])
         self.db.executemany("INSERT INTO lesson_progress VALUES(7,?,10,'done')", [(1,), (2,)])
         self.assertEqual(course_progress(7,10), (2,3,66))
 
     def test_orphan_and_duplicate_progress_are_ignored(self):
-        self.db.execute("INSERT INTO lessons VALUES(1,10)")
+        self.db.execute("INSERT INTO lessons VALUES(1,10,1)")
         self.db.executemany("INSERT INTO lesson_progress VALUES(7,?,10,'done')", [(1,), (1,), (999,)])
         self.assertEqual(course_progress(7,10), (1,1,100))
 

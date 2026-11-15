@@ -1,4 +1,10 @@
-# أكاديمية لمحة — LAMHAH ACADEMY V13.5 (Supabase PostgreSQL)
+# أكاديمية لمحة — LAMHAH ACADEMY V13.6 (Supabase PostgreSQL)
+
+> **جديد في V13.6 — تجربة التعلم الفاخرة وخزنة النسخ الاحتياطي:**
+> بطاقات HTML فاخرة بهوية لونية لكل نوع ومستوى، مركز تعلم بوحدات وعلامات إكمال وشريط تقدم فعلي،
+> قاعة دروس بأزرار تنقل كاملة، محادثة إنشاء دورة بأهداف ومعاينة قبل النشر وخيار المسودة،
+> استوديو محتوى (ترتيب الوحدات والدروس، إخفاء/إظهار درس، نقل بين الوحدات، معاينة كطالب)،
+> و**خزنة نسخ احتياطي واستعادة كاملة من داخل البوت** (ZIP منظّم + فحوص SHA256 + استعادة تجريبية معزولة + تأكيد مزدوج) — التفاصيل في BACKUP_GUIDE_AR.md.
 
 منصة تعليمية متكاملة داخل تيليجرام: دورات، وحدات ودروس، مدربون ومشرفون، اختبارات وشهادات PDF
 بمُعرّف فريد وQR، مدفوعات محلية وعملات متعددة، اشتراكات، محافظ وإحالات، حضور، واجبات،
@@ -27,9 +33,9 @@
 `INSERT OR IGNORE → ON CONFLICT DO NOTHING`، كل أنواع `PRAGMA`، استعلامات `sqlite_master`،
 `VACUUM`، و`lastrowid` عبر `RETURNING id`.
 
-## 2) متطلبات التشغيل على Infrlo
+## 2) متطلبات التشغيل على Bot-Hosting
 
-متغيرات البيئة (تضبط في لوحة Infrlo، ولا تكتب في الملفات):
+متغيرات البيئة (تضبط في لوحة Bot-Hosting، ولا تكتب في الملفات):
 
 ```
 BOT_TOKEN=رمز_البوت
@@ -48,11 +54,12 @@ python scripts/pg_provision.py
 # 2. فحص ما قبل التشغيل (اتصال + جداول + ترحيلات + حساب الإدارة)
 python scripts/pg_check.py
 
-# 3. تشغيل البوت (نقطة الدخول على Infrlo)
-bash infrlo_start.sh
+# 3. تشغيل البوت على Bot-Hosting (اختر إحدى الطريقتين)
+python main.py                 # أمر الإقلاع الافتراضي في لوحة Bot-Hosting
+bash bothosting_start.sh       # أو عبر السكربت (فحوص إقلاع إضافية + مسارات دائمة)
 ```
 
-على Infrlo يكفي ضبط متغيرات البيئة وتعيين أمر التشغيل إلى `bash infrlo_start.sh`؛
+على Bot-Hosting يكفي ضبط متغيرات البيئة (BOT_TOKEN وDATABASE_URL وADMIN_ID) في لوحة المشروع، وتعيين ملف التشغيل إلى `main.py` (الأمر الافتراضي `python main.py`) أو الأمر `bash bothosting_start.sh`؛
 السكربت يفحص كل شيء ويتوقف برسالة واضحة عند أي مشكلة، ولا ينشئ قاعدة فارغة أبداً عند فشل الاتصال.
 
 ## 4) البنية
@@ -63,11 +70,12 @@ lamhah_pg.py               طبقة PostgreSQL: Pool + ترجمة لهجة SQLit
 sql/01_schema.sql          مخطط PostgreSQL الكامل (54 جدولاً + مفاتيح + فهارس + سجل ترحيلات)
 sql/02_defaults.sql        الإعدادات الافتراضية ووسائل الدفع (بدون أي بيانات وهمية)
 scripts/pg_provision.py    تهيئة القاعدة (Idempotent) + ضمان صف الإدارة
-scripts/pg_check.py        فحص ما قبل الإقلاع (يستدعى من infrlo_start.sh)
+scripts/pg_check.py        فحص ما قبل الإقلاع (يستدعى من bothosting_start.sh)
 scripts/backup_postgres.py نسخ احتياطي تشغيلي (pg_dump إن توفر وإلا JSON لقطة)
 scripts/run_functional_tests.py   الاختبار الوظيفي الشامل (20 مجموعة / 72 فحصاً) على القاعدة الفعلية
 scripts/migrate_sqlite_to_postgres.py  ترحيل بيانات SQLite قائمة (مطوَّر من V13)
-infrlo_start.sh            نقطة دخول Infrlo (وضع PostgreSQL)
+bothosting_start.sh        نقطة دخول Bot-Hosting (وضع PostgreSQL + مسارات دائمة)
+infrlo_start.sh            نقطة دخول قديمة (متوافقة — تشغل main.py أيضاً)
 tests/                     اختبارات الوحدة (45 اختبار pytest)
 fonts/ + assets/           الخطوط والشعار للشهادات
 ```
@@ -112,4 +120,29 @@ fonts/ + assets/           الخطوط والشعار للشهادات
 
 `run_v12.sh` و`stop_v12.sh` و`start_supervisor.sh` و`scripts/termux_update_source.sh`
 أدوات Termux المحلية القديمة لوضع SQLite — لم تحذف للحفاظ على سير العمل القديم،
-ولا علاقة لها بنشر Infrlo الحالي.
+ولا علاقة لها بنشر Bot-Hosting الحالي.
+
+
+## التحديث من الترمكس (كودان ثابتان — نفس الأكواد دائماً)
+
+المتطلبات لمرة واحدة: `pkg install git unzip rsync -y && termux-setup-storage`
++ تطبيق Termux:API المرفق مع ترمكس (لكود اختيار الملف).
+لا حاجة لأي خطوة أخرى — الكود 2 يستنسخ المستودع تلقائياً في أول تشغيل.
+
+ثم كل تحديث قادم = نفس الكودين دائماً دون تغيير:
+```bash
+# الكود 1 — يفتح ملقط ملفات أندرويد، تختار حزمة ZIP وتُحفظ باسم ثابت:
+termux-storage-get "$HOME/lamhah_update.zip"
+
+# الكود 2 — يستنسخ المستودع تلقائياً (أول مرة)، يطبق الحزمة، ويرفعها إلى GitHub
+# (محصّن: حزمة قديمة أو ملف تالف → رسالة عربية واضحة، لا أخطاء خام)
+export LAMHAH_TOKEN=<TOKEN>; unzip -oq "$HOME/lamhah_update.zip" -d "$HOME" && bash "$HOME/LAMHAH_ACADEMY_PG/apply_elite_update.sh" 2>/dev/null || bash "$HOME/lamhah/apply_elite_update.sh" 2>/dev/null || echo "حمّل حزمة LAMHAH_ACADEMY_V*.zip الصحيحة ثم أعد الكودين"
+
+# ثم زر Restart في لوحة Bot-Hosting ← سحب تلقائي للنسخة الجديدة
+```
+> ملاحظة: هذا الكود يحوي توكنك الشخصي — لا تشاركه مع أحد.
+apply_elite_update.sh يتحقق من مجلد البوت، يزامن الملفات مزامنة دقيقة
+(يحذف حتى الملفات الملغاة في النسخة الجديدة)، يضبط هوية git عند غيابها،
+يرفع إلى GitHub، وينظف نسخة الحزمة من المنزل بعد النجاح.
+الأسرار وبيانات التشغيل (.env و*.db وbackups/ وdata/) محجوبة عبر
+.gitignore — لن تصل إلى GitHub أبداً.

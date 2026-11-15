@@ -38,49 +38,49 @@ INSERT INTO academy_settings(setting_key, setting_value) VALUES('welcome_text', 
     ON CONFLICT (setting_key) DO NOTHING;
 
 INSERT INTO payment_methods(method_key, method_name, payment_details, enabled, updated_at)
-    VALUES('jeeb', 'جيب', '', 0, '2026-11-15 02:23')
+    VALUES('jeeb', 'جيب', '', 0, '2026-11-15 17:21')
     ON CONFLICT (method_key) DO NOTHING;
 INSERT INTO payment_methods(method_key, method_name, payment_details, enabled, updated_at)
-    VALUES('jawali', 'جوالي', '', 0, '2026-11-15 02:23')
+    VALUES('jawali', 'جوالي', '', 0, '2026-11-15 17:21')
     ON CONFLICT (method_key) DO NOTHING;
 INSERT INTO payment_methods(method_key, method_name, payment_details, enabled, updated_at)
-    VALUES('kuraimi', 'الكريمي', '', 0, '2026-11-15 02:23')
+    VALUES('kuraimi', 'الكريمي', '', 0, '2026-11-15 17:21')
     ON CONFLICT (method_key) DO NOTHING;
 INSERT INTO payment_methods(method_key, method_name, payment_details, enabled, updated_at)
-    VALUES('um_floos', 'أم فلوس', '', 0, '2026-11-15 02:23')
+    VALUES('um_floos', 'أم فلوس', '', 0, '2026-11-15 17:21')
     ON CONFLICT (method_key) DO NOTHING;
 INSERT INTO payment_methods(method_key, method_name, payment_details, enabled, updated_at)
-    VALUES('cash', 'كاش / نقداً', '', 0, '2026-11-15 02:23')
+    VALUES('cash', 'كاش / نقداً', '', 0, '2026-11-15 17:21')
     ON CONFLICT (method_key) DO NOTHING;
 INSERT INTO payment_methods(method_key, method_name, payment_details, enabled, updated_at)
-    VALUES('one_cash', 'ون كاش', '', 0, '2026-11-15 02:23')
+    VALUES('one_cash', 'ون كاش', '', 0, '2026-11-15 17:21')
     ON CONFLICT (method_key) DO NOTHING;
 INSERT INTO payment_methods(method_key, method_name, payment_details, enabled, updated_at)
-    VALUES('saba_cash', 'سبأ كاش', '', 0, '2026-11-15 02:23')
+    VALUES('saba_cash', 'سبأ كاش', '', 0, '2026-11-15 17:21')
     ON CONFLICT (method_key) DO NOTHING;
 INSERT INTO payment_methods(method_key, method_name, payment_details, enabled, updated_at)
-    VALUES('bank_transfer', 'حوالة بنكية / صرافة', '', 0, '2026-11-15 02:23')
+    VALUES('bank_transfer', 'حوالة بنكية / صرافة', '', 0, '2026-11-15 17:21')
     ON CONFLICT (method_key) DO NOTHING;
 INSERT INTO payment_methods(method_key, method_name, payment_details, enabled, updated_at)
-    VALUES('usdt_trc20', 'USDT — TRC20', '', 0, '2026-11-15 02:23')
+    VALUES('usdt_trc20', 'USDT — TRC20', '', 0, '2026-11-15 17:21')
     ON CONFLICT (method_key) DO NOTHING;
 INSERT INTO payment_methods(method_key, method_name, payment_details, enabled, updated_at)
-    VALUES('usdt_erc20', 'USDT — ERC20', '', 0, '2026-11-15 02:23')
+    VALUES('usdt_erc20', 'USDT — ERC20', '', 0, '2026-11-15 17:21')
     ON CONFLICT (method_key) DO NOTHING;
 INSERT INTO payment_methods(method_key, method_name, payment_details, enabled, updated_at)
-    VALUES('usdt_bep20', 'USDT — BEP20', '', 0, '2026-11-15 02:23')
+    VALUES('usdt_bep20', 'USDT — BEP20', '', 0, '2026-11-15 17:21')
     ON CONFLICT (method_key) DO NOTHING;
 INSERT INTO payment_methods(method_key, method_name, payment_details, enabled, updated_at)
-    VALUES('usdt_polygon', 'USDT — Polygon', '', 0, '2026-11-15 02:23')
+    VALUES('usdt_polygon', 'USDT — Polygon', '', 0, '2026-11-15 17:21')
     ON CONFLICT (method_key) DO NOTHING;
 INSERT INTO payment_methods(method_key, method_name, payment_details, enabled, updated_at)
-    VALUES('usdt_arbitrum', 'USDT — Arbitrum', '', 0, '2026-11-15 02:23')
+    VALUES('usdt_arbitrum', 'USDT — Arbitrum', '', 0, '2026-11-15 17:21')
     ON CONFLICT (method_key) DO NOTHING;
 INSERT INTO payment_methods(method_key, method_name, payment_details, enabled, updated_at)
-    VALUES('usdt_ton', 'USDT — TON', '', 0, '2026-11-15 02:23')
+    VALUES('usdt_ton', 'USDT — TON', '', 0, '2026-11-15 17:21')
     ON CONFLICT (method_key) DO NOTHING;
 INSERT INTO payment_methods(method_key, method_name, payment_details, enabled, updated_at)
-    VALUES('usdt_solana', 'USDT — Solana', '', 0, '2026-11-15 02:23')
+    VALUES('usdt_solana', 'USDT — Solana', '', 0, '2026-11-15 17:21')
     ON CONFLICT (method_key) DO NOTHING;
 
 COMMIT;

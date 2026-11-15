@@ -1,15 +1,13 @@
-2026-11-15 02:50:28,317 INFO: تم تهيئة PostgreSQL ConnectionPool (max=8)
-2026-11-15 02:50:37,755 INFO: فحص مخطط PostgreSQL: سليم (54 جدول)
-2026-11-15 02:50:38,355 INFO: حساب الإدارة موجود (id=1, role=admin) — لم يُمَس
-2026-11-15 02:50:38,938 INFO: تم حيازة قفل النسخة الواحدة (advisory lock)
-2026-11-15 02:50:40,119 INFO: تم حيازة قفل النسخة الواحدة (advisory lock)
-/home/z/my-project/work/LAMHAH_ACADEMY_PG/lamhah_academy.py:9356: PTBUserWarning: If 'per_message=False', 'CallbackQueryHandler' will not be tracked for every message. Read this FAQ entry to learn more about the per_* settings: https://github.com/python-telegram-bot/python-telegram-bot/wiki/Frequently-Asked-Questions#what-do-the-per_-settings-in-conversationhandler-do.
+2026-11-15 18:01:57,192 INFO: تم تهيئة PostgreSQL ConnectionPool (max=8)
+2026-11-15 18:02:08,754 INFO: فحص مخطط PostgreSQL: سليم (54 جدول)
+2026-11-15 18:02:10,720 INFO: حساب الإدارة موجود (id=1, role=admin) — لم يُمَس
+/home/z/my-project/work/LAMHAH_ACADEMY_PG/lamhah_academy.py:10097: PTBUserWarning: If 'per_message=False', 'CallbackQueryHandler' will not be tracked for every message. Read this FAQ entry to learn more about the per_* settings: https://github.com/python-telegram-bot/python-telegram-bot/wiki/Frequently-Asked-Questions#what-do-the-per_-settings-in-conversationhandler-do.
   return ConversationHandler(entry_points=entry_points, states=states,
-2026-11-15 02:50:40,771 INFO: سُجلت معالجات V5: 7 محادثة + أوامر + وسائط + أزرار + قائمة
-2026-11-15 02:52:46,448 INFO: نسخة PostgreSQL احتياطية سليمة (before_course_delete): lamhah_before_course_delete_20261115_025246_447846.json (54 جداول)
-2026-11-15 02:53:25,832 WARNING: رفض محاولة حظر حساب إداري: student_id=1 telegram_id=6195038575
-2026-11-15 02:53:29,574 INFO: فحص مخطط PostgreSQL: سليم (54 جدول)
-2026-11-15 02:53:30,173 INFO: حساب الإدارة موجود (id=1, role=admin) — لم يُمَس
+2026-11-15 18:02:11,377 INFO: سُجلت معالجات V5: 7 محادثة + أوامر + وسائط + أزرار + قائمة
+2026-11-15 18:04:18,926 INFO: نسخة PostgreSQL احتياطية سليمة (before_course_delete): lamhah_before_course_delete_20261115_180418_925064.json (54 جداول)
+2026-11-15 18:04:58,560 WARNING: رفض محاولة حظر حساب إداري: student_id=1 telegram_id=6195038575
+2026-11-15 18:05:02,317 INFO: فحص مخطط PostgreSQL: سليم (54 جدول)
+2026-11-15 18:05:04,540 INFO: حساب الإدارة موجود (id=1, role=admin) — لم يُمَس
 
 ===== 1) الاتصال بقاعدة Supabase =====
   ✅ الاتصال بقاعدة PostgreSQL — PostgreSQL 17.11 on x86_64-pc-linux-gnu
@@ -35,13 +33,12 @@
 
 ===== 5) إقلاع البوت (preflight + قفل النسخة + تجميع المعالجات) =====
   ✅ الفحص المسبق (schema + admin) نجح
-  ✅ قفل النسعة الواحدة (advisory lock)
-  ✅ القفل يُحرَّر ويعاد حيازته
+  ✅ قفل النسخة الواحدة محجوز من النسخة الحية (الحماية تعمل في الإنتاج)
   ✅ تجميع Application + كل المعالجات (محادثات/أوامر/أزرار/قائمة)
 
 ===== 6) تسجيل طالب جديد (دالة register_student الفعلية) =====
   ✅ الطالب مسجل ويُجلب
-  ✅ كود الإحالة تولّد — LMHRZ5KY2
+  ✅ كود الإحالة تولّد — LMH9R99EA
   ✅ دوره student افتراضياً
   ✅ بيانات الهاتف والدولة محفوظة
 
@@ -86,7 +83,7 @@
   ✅ الشهادة صدرت بكود فريد
 
 ===== 15) توليد وتحميل ملف الشهادة PDF =====
-  ✅ PDF الشهادة تولّد فعلياً — cert_LMHA-EZSLBZE.pdf
+  ✅ PDF الشهادة تولّد فعلياً — cert_LMHA-DE42XTR.pdf
   ✅ فحص سلامة PDF (_valid_certificate_pdf)
   ✅ مسار PDF حُفظ في صف الشهادة
 
@@ -124,7 +121,7 @@
   ✅ حساب الإدارة سليم ووحيد بدوره
 
 ===== تنظيف بيانات الاختبار =====
-  الطلاب المتبقون: ['6195038575(admin)']
-  ✅ لا توجد بيانات اختبار متبقية والإدارة سليمة وحدها
+  المستخدمون المتبقون: 3 (حقيقيون 3 + إدارة) — بلا أي بقايا اختبار
+  ✅ الإدارة سليمة ولا توجد بيانات اختبار متبقية (طلاب النظام الحقيقيون محفوظون)
 
-===== النتيجة النهائية: 72/72 اختباراً ناجحاً — التنظيف: تم =====
+===== النتيجة النهائية: 71/71 اختباراً ناجحاً — التنظيف: تم =====

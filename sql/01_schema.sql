@@ -427,7 +427,8 @@ CREATE TABLE IF NOT EXISTS lessons (
     caption TEXT,
     module_id BIGINT,
     position BIGINT DEFAULT 0,
-    duration_min BIGINT DEFAULT 0
+    duration_min BIGINT DEFAULT 0,
+    is_published BIGINT NOT NULL DEFAULT 1
 );
 
 -- ---------- جدول: library_items ----------
@@ -708,72 +709,100 @@ CREATE TABLE IF NOT EXISTS wallet_tx (
 
 -- ---------- المفاتيح الخارجية (DEFERRABLE لتمام عملية التصفير الآمن) ----------
 DO $$ BEGIN
-  IF NOT EXISTS (SELECT 1 FROM pg_constraint WHERE conname = 'fk_academy_chat_messages_0') THEN
+  IF NOT EXISTS (SELECT 1 FROM pg_constraint c JOIN pg_class r ON r.oid = c.conrelid
+                 JOIN pg_namespace n ON n.oid = r.relnamespace
+                 WHERE c.conname = 'fk_academy_chat_messages_0' AND n.nspname = 'public') THEN
     ALTER TABLE academy_chat_messages ADD CONSTRAINT fk_academy_chat_messages_0 FOREIGN KEY (thread_id) REFERENCES academy_chat_threads (id) ON DELETE CASCADE DEFERRABLE INITIALLY IMMEDIATE;
   END IF;
 END $$;
 DO $$ BEGIN
-  IF NOT EXISTS (SELECT 1 FROM pg_constraint WHERE conname = 'fk_certificate_requests_0') THEN
+  IF NOT EXISTS (SELECT 1 FROM pg_constraint c JOIN pg_class r ON r.oid = c.conrelid
+                 JOIN pg_namespace n ON n.oid = r.relnamespace
+                 WHERE c.conname = 'fk_certificate_requests_0' AND n.nspname = 'public') THEN
     ALTER TABLE certificate_requests ADD CONSTRAINT fk_certificate_requests_0 FOREIGN KEY (certificate_id) REFERENCES certificates (id) ON DELETE RESTRICT DEFERRABLE INITIALLY IMMEDIATE;
   END IF;
 END $$;
 DO $$ BEGIN
-  IF NOT EXISTS (SELECT 1 FROM pg_constraint WHERE conname = 'fk_certificate_requests_1') THEN
+  IF NOT EXISTS (SELECT 1 FROM pg_constraint c JOIN pg_class r ON r.oid = c.conrelid
+                 JOIN pg_namespace n ON n.oid = r.relnamespace
+                 WHERE c.conname = 'fk_certificate_requests_1' AND n.nspname = 'public') THEN
     ALTER TABLE certificate_requests ADD CONSTRAINT fk_certificate_requests_1 FOREIGN KEY (instructor_id) REFERENCES students (id) ON DELETE RESTRICT DEFERRABLE INITIALLY IMMEDIATE;
   END IF;
 END $$;
 DO $$ BEGIN
-  IF NOT EXISTS (SELECT 1 FROM pg_constraint WHERE conname = 'fk_certificate_requests_2') THEN
+  IF NOT EXISTS (SELECT 1 FROM pg_constraint c JOIN pg_class r ON r.oid = c.conrelid
+                 JOIN pg_namespace n ON n.oid = r.relnamespace
+                 WHERE c.conname = 'fk_certificate_requests_2' AND n.nspname = 'public') THEN
     ALTER TABLE certificate_requests ADD CONSTRAINT fk_certificate_requests_2 FOREIGN KEY (course_id) REFERENCES courses (id) ON DELETE RESTRICT DEFERRABLE INITIALLY IMMEDIATE;
   END IF;
 END $$;
 DO $$ BEGIN
-  IF NOT EXISTS (SELECT 1 FROM pg_constraint WHERE conname = 'fk_certificate_requests_3') THEN
+  IF NOT EXISTS (SELECT 1 FROM pg_constraint c JOIN pg_class r ON r.oid = c.conrelid
+                 JOIN pg_namespace n ON n.oid = r.relnamespace
+                 WHERE c.conname = 'fk_certificate_requests_3' AND n.nspname = 'public') THEN
     ALTER TABLE certificate_requests ADD CONSTRAINT fk_certificate_requests_3 FOREIGN KEY (student_id) REFERENCES students (id) ON DELETE RESTRICT DEFERRABLE INITIALLY IMMEDIATE;
   END IF;
 END $$;
 DO $$ BEGIN
-  IF NOT EXISTS (SELECT 1 FROM pg_constraint WHERE conname = 'fk_course_download_licenses_0') THEN
+  IF NOT EXISTS (SELECT 1 FROM pg_constraint c JOIN pg_class r ON r.oid = c.conrelid
+                 JOIN pg_namespace n ON n.oid = r.relnamespace
+                 WHERE c.conname = 'fk_course_download_licenses_0' AND n.nspname = 'public') THEN
     ALTER TABLE course_download_licenses ADD CONSTRAINT fk_course_download_licenses_0 FOREIGN KEY (course_id) REFERENCES courses (id) ON DELETE CASCADE DEFERRABLE INITIALLY IMMEDIATE;
   END IF;
 END $$;
 DO $$ BEGIN
-  IF NOT EXISTS (SELECT 1 FROM pg_constraint WHERE conname = 'fk_course_download_licenses_1') THEN
+  IF NOT EXISTS (SELECT 1 FROM pg_constraint c JOIN pg_class r ON r.oid = c.conrelid
+                 JOIN pg_namespace n ON n.oid = r.relnamespace
+                 WHERE c.conname = 'fk_course_download_licenses_1' AND n.nspname = 'public') THEN
     ALTER TABLE course_download_licenses ADD CONSTRAINT fk_course_download_licenses_1 FOREIGN KEY (student_id) REFERENCES students (id) ON DELETE CASCADE DEFERRABLE INITIALLY IMMEDIATE;
   END IF;
 END $$;
 DO $$ BEGIN
-  IF NOT EXISTS (SELECT 1 FROM pg_constraint WHERE conname = 'fk_course_download_requests_0') THEN
+  IF NOT EXISTS (SELECT 1 FROM pg_constraint c JOIN pg_class r ON r.oid = c.conrelid
+                 JOIN pg_namespace n ON n.oid = r.relnamespace
+                 WHERE c.conname = 'fk_course_download_requests_0' AND n.nspname = 'public') THEN
     ALTER TABLE course_download_requests ADD CONSTRAINT fk_course_download_requests_0 FOREIGN KEY (course_id) REFERENCES courses (id) ON DELETE CASCADE DEFERRABLE INITIALLY IMMEDIATE;
   END IF;
 END $$;
 DO $$ BEGIN
-  IF NOT EXISTS (SELECT 1 FROM pg_constraint WHERE conname = 'fk_course_download_requests_1') THEN
+  IF NOT EXISTS (SELECT 1 FROM pg_constraint c JOIN pg_class r ON r.oid = c.conrelid
+                 JOIN pg_namespace n ON n.oid = r.relnamespace
+                 WHERE c.conname = 'fk_course_download_requests_1' AND n.nspname = 'public') THEN
     ALTER TABLE course_download_requests ADD CONSTRAINT fk_course_download_requests_1 FOREIGN KEY (student_id) REFERENCES students (id) ON DELETE CASCADE DEFERRABLE INITIALLY IMMEDIATE;
   END IF;
 END $$;
 DO $$ BEGIN
-  IF NOT EXISTS (SELECT 1 FROM pg_constraint WHERE conname = 'fk_instructor_payout_methods_0') THEN
+  IF NOT EXISTS (SELECT 1 FROM pg_constraint c JOIN pg_class r ON r.oid = c.conrelid
+                 JOIN pg_namespace n ON n.oid = r.relnamespace
+                 WHERE c.conname = 'fk_instructor_payout_methods_0' AND n.nspname = 'public') THEN
     ALTER TABLE instructor_payout_methods ADD CONSTRAINT fk_instructor_payout_methods_0 FOREIGN KEY (instructor_id) REFERENCES students (id) ON DELETE RESTRICT DEFERRABLE INITIALLY IMMEDIATE;
   END IF;
 END $$;
 DO $$ BEGIN
-  IF NOT EXISTS (SELECT 1 FROM pg_constraint WHERE conname = 'fk_instructor_settings_0') THEN
+  IF NOT EXISTS (SELECT 1 FROM pg_constraint c JOIN pg_class r ON r.oid = c.conrelid
+                 JOIN pg_namespace n ON n.oid = r.relnamespace
+                 WHERE c.conname = 'fk_instructor_settings_0' AND n.nspname = 'public') THEN
     ALTER TABLE instructor_settings ADD CONSTRAINT fk_instructor_settings_0 FOREIGN KEY (instructor_id) REFERENCES students (id) ON DELETE RESTRICT DEFERRABLE INITIALLY IMMEDIATE;
   END IF;
 END $$;
 DO $$ BEGIN
-  IF NOT EXISTS (SELECT 1 FROM pg_constraint WHERE conname = 'fk_instructor_withdrawal_requests_0') THEN
+  IF NOT EXISTS (SELECT 1 FROM pg_constraint c JOIN pg_class r ON r.oid = c.conrelid
+                 JOIN pg_namespace n ON n.oid = r.relnamespace
+                 WHERE c.conname = 'fk_instructor_withdrawal_requests_0' AND n.nspname = 'public') THEN
     ALTER TABLE instructor_withdrawal_requests ADD CONSTRAINT fk_instructor_withdrawal_requests_0 FOREIGN KEY (payout_method_id) REFERENCES instructor_payout_methods (id) ON DELETE RESTRICT DEFERRABLE INITIALLY IMMEDIATE;
   END IF;
 END $$;
 DO $$ BEGIN
-  IF NOT EXISTS (SELECT 1 FROM pg_constraint WHERE conname = 'fk_instructor_withdrawal_requests_1') THEN
+  IF NOT EXISTS (SELECT 1 FROM pg_constraint c JOIN pg_class r ON r.oid = c.conrelid
+                 JOIN pg_namespace n ON n.oid = r.relnamespace
+                 WHERE c.conname = 'fk_instructor_withdrawal_requests_1' AND n.nspname = 'public') THEN
     ALTER TABLE instructor_withdrawal_requests ADD CONSTRAINT fk_instructor_withdrawal_requests_1 FOREIGN KEY (instructor_id) REFERENCES students (id) ON DELETE RESTRICT DEFERRABLE INITIALLY IMMEDIATE;
   END IF;
 END $$;
 DO $$ BEGIN
-  IF NOT EXISTS (SELECT 1 FROM pg_constraint WHERE conname = 'fk_lesson_assets_0') THEN
+  IF NOT EXISTS (SELECT 1 FROM pg_constraint c JOIN pg_class r ON r.oid = c.conrelid
+                 JOIN pg_namespace n ON n.oid = r.relnamespace
+                 WHERE c.conname = 'fk_lesson_assets_0' AND n.nspname = 'public') THEN
     ALTER TABLE lesson_assets ADD CONSTRAINT fk_lesson_assets_0 FOREIGN KEY (lesson_id) REFERENCES lessons (id) ON DELETE CASCADE DEFERRABLE INITIALLY IMMEDIATE;
   END IF;
 END $$;

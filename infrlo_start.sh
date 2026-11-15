@@ -48,4 +48,4 @@ if [ "${LAMHAH_STARTUP_CHECK_ONLY:-0}" = "1" ]; then
   exit 0
 fi
 
-exec python "$APP_DIR/lamhah_academy.py"
+exec python "$APP_DIR/main.py"

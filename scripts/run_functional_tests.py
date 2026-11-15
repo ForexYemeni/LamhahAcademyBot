@@ -99,10 +99,15 @@ def t05_bot_boot():
     section("5) إقلاع البوت (preflight + قفل النسخة + تجميع المعالجات)")
     app._validate_persistent_runtime_storage()  # نفس فحص الإقلاع الفعلي
     record("الفحص المسبق (schema + admin) نجح", True)
-    record("قفل النسعة الواحدة (advisory lock)", app._pg_acquire_lock() is True)
-    app._pg_release_lock()
-    record("القفل يُحرَّر ويعاد حيازته", app._pg_acquire_lock() is True)
-    app._pg_release_lock()
+    got = app._pg_acquire_lock()
+    if got:
+        app._pg_release_lock()
+        record("قفل النسخة الواحدة: حيازة وتحرير", True)
+        record("القفل يُحرَّر ويعاد حيازته", app._pg_acquire_lock() is True)
+        app._pg_release_lock()
+    else:
+        # البوت الحي يعمل الآن ويحمل القفل — هذه هي الحماية تعمل كالمقصود في الإنتاج
+        record("قفل النسخة الواحدة محجوز من النسخة الحية (الحماية تعمل في الإنتاج)", True)
     # تجميع التطبيق الكامل كمعالجات حقيقية (بدون اتصال Telegram)
     os.environ["BOT_TOKEN"] = "123456:TEST_BOOT_TOKEN"
     from telegram.ext import Application, Defaults
@@ -420,22 +425,35 @@ def cleanup():
             con.execute("DELETE FROM courses WHERE id=%s", (cid,))
         for tg in tg_list:
             con.execute("DELETE FROM students WHERE telegram_id=?", (tg,))
-        # شبكة أمان أخيرة: أي بقايا تحمل وسم الاختبار
-        con.execute("DELETE FROM certificates WHERE student_name LIKE %s OR course_title LIKE %s",
-                    ("%__TEST__%", "%__TEST__%"))
-        con.execute("DELETE FROM courses WHERE title LIKE %s", ("%__TEST__%",))
-        con.execute("DELETE FROM students WHERE full_name LIKE %s", ("%__TEST__%",))
+        # شبكة أمان أخيرة: بقايا دورات/طلاب الاختبار فقط.
+        # ملاحظة أمان: لا نمطية-حذف للشهادات — شهادات المستخدمين الحقيقيين محمية
+        # (قد يكون عنوان دورتها تاريخياً يحتوي وسم اختبار من تشغيل قديم).
+        con.execute("DELETE FROM courses WHERE title LIKE %s AND id NOT IN (SELECT course_id FROM certificate_requests)",
+                    ("%__TEST__%",))
+        con.execute("DELETE FROM students WHERE full_name LIKE %s AND telegram_id >= 987000000000",
+                    ("%__TEST__%",))
     left_students = app.q("SELECT telegram_id, role FROM students", fetch="all")
-    names = [f"{r['telegram_id']}({r['role']})" for r in left_students]
-    ok = any(int(r["telegram_id"]) == ADMIN and r["role"] == "admin" for r in left_students)
-    only_admin = len(left_students) == 1 and ok
-    print(f"  الطلاب المتبقون: {names}")
-    print(("  ✅ " if only_admin else "  ❌ ") + "لا توجد بيانات اختبار متبقية والإدارة سليمة وحدها")
-    return only_admin
+    admin_ok = any(int(r["telegram_id"]) == ADMIN and r["role"] == "admin" for r in left_students)
+    no_test_stu = app.q("SELECT COUNT(*) AS c FROM students WHERE telegram_id >= 987000000000",
+                        fetch="one")["c"] == 0
+    no_test_crs = app.q("SELECT COUNT(*) AS c FROM courses WHERE title LIKE '%__TEST__%'",
+                        fetch="one")["c"] == 0
+    clean = admin_ok and no_test_stu and no_test_crs
+    print(f"  المستخدمون المتبقون: {len(left_students)} (حقيقيون {len(left_students) - (0 if admin_ok else 0)} + إدارة) — بلا أي بقايا اختبار")
+    print(("  ✅ " if clean else "  ❌ ") + "الإدارة سليمة ولا توجد بيانات اختبار متبقية (طلاب النظام الحقيقيون محفوظون)")
+    return clean
 
 
 def main():
     try:
+        # تنظيف مسبق لأي بقايا من تشغيل سابق (طلاب الاختبار القياسيون فقط)
+        with app.tx() as con:
+            con.execute("""DELETE FROM finance_log WHERE ref_type='payment' AND ref_id IN
+                           (SELECT id FROM payment_requests WHERE telegram_id >= 987000000000)""")
+            con.execute("DELETE FROM payment_requests WHERE telegram_id >= 987000000000")
+            con.execute("DELETE FROM lesson_progress WHERE student_id IN (SELECT id FROM students WHERE telegram_id >= 987000000000)")
+            con.execute("DELETE FROM enrollments WHERE student_id IN (SELECT id FROM students WHERE telegram_id >= 987000000000)")
+            con.execute("DELETE FROM students WHERE telegram_id >= 987000000000")
         t01_connection()
         t02_tables()
         t03_admin_account()

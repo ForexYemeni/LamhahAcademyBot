@@ -1,0 +1,59 @@
+2026-11-15 18:05:18,972 INFO: تم تهيئة PostgreSQL ConnectionPool (max=8)
+/home/z/my-project/work/LAMHAH_ACADEMY_PG/lamhah_academy.py:10097: PTBUserWarning: If 'per_message=False', 'CallbackQueryHandler' will not be tracked for every message. Read this FAQ entry to learn more about the per_* settings: https://github.com/python-telegram-bot/python-telegram-bot/wiki/Frequently-Asked-Questions#what-do-the-per_-settings-in-conversationhandler-do.
+  return ConversationHandler(entry_points=entry_points, states=states,
+2026-11-15 18:07:38,913 INFO: سُجلت معالجات V5: 7 محادثة + أوامر + وسائط + أزرار + قائمة
+وسم التشغيل: __TEST__765918_
+
+===== 1) بطاقات HTML: البناء والتهريب =====
+  OK بطاقة الدورة تبنى
+  OK تهريب HTML للمحتوى الخطر
+  OK هوية المستوى الذهبي للمتقدم
+  OK شريط التقدم بالبيانات الفعلية
+  OK مركز التعلم يبنى
+  OK مكتبة الوحدة: علامة الإكمال والتهريب
+  OK بطاقة قاعة التعلم تبنى
+  OK بطاقات الإدارة والتنبيهات تبنى
+
+===== 2) إنشاء دورة عبر منطق المعاينة — مسودات فقط لا تظهر للطلاب =====
+  OK منطق النشر: is_published=1 و approval=approved والأهداف محفوظة
+  OK منطق المسودة: is_published=0
+  OK كتالوج الطالب لا يعرض أي دورة اختبار
+
+===== 3) الوحدات والدروس + الترتيب والإخفاء والنقل =====
+  OK 5 دروس في وحدتين
+  OK تبديل الترتيب فُعّل — [58, 60, 59]
+  OK الدرس المخفي يختفي عن الطالب
+  OK الدرس المخفي يظهر للإدارة
+  OK عدّاد الطالب يخفي المخفي
+  OK عدّاد الإدارة يرى الكل
+  OK التقدم يحسب المنشورة فقط (2/4 = 50%) — 2/4 50%
+  OK نقل الدرس بين الوحدات
+  OK تقدم الطالب لم يتأثر بالنقل
+
+===== 4) النسخة الاحتياطية الكاملة من منطق البوت =====
+  OK النسخة بنيت وتحققت — 0.66 MB
+  OK فحص شامل ثانٍ مستقل
+  OK manifest يحمل الإصدار الصحيح
+
+===== 5) الاستعادة التجريبية المعزولة (لا تلمس public) =====
+  OK استعادة تجريبية نجحت
+  OK دورتا الاختبار في المخطط المعزول
+  OK public يحتوي دورتي الاختبار فقط (بلا ازدواج)
+  OK الإدارة الحقيقية سليمة في public
+  OK شهادة المستخدم الحقيقي سليمة
+
+===== 6) استعادة الملفات في بيئة رملية =====
+  OK ملفات المشروع نُسخ للرمل — 41
+  OK main.py استُعيد في الرمل
+  OK لا ملف بناء مكسور في الاستعادة السليمة
+  OK rollback تلقائي للملف المكسور — ['good_mod.py:   File "/tmp/t136_sandbox_jottjysy/good_mod.py", line 1\n    def broken(:\n               ^\nSyntaxError: invalid syntax\n']
+
+===== 7) إقلاع التطبيق: المعالجات والمحادثة المحدثة =====
+  OK كل المعالجات سُجلت — 19
+
+===== التنظيف المضمون =====
+  OK لا دورات اختبار متبقية — 0
+  OK لا طلاب اختبار متبقون
+  OK الإدارة سليمة
+
+===== النتيجة: نجح 36 | فشل 0 =====
