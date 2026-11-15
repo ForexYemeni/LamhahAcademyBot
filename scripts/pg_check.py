@@ -33,7 +33,7 @@ def main() -> int:
         return 1
 
     try:
-        with psycopg.connect(url, connect_timeout=20, sslmode="require", autocommit=True) as con:
+        with psycopg.connect(url, connect_timeout=20, sslmode=(os.getenv("LAMHAH_PG_SSLMODE") or "require").strip(), autocommit=True) as con:
             with con.cursor() as cur:
                 cur.execute("SELECT current_database(), version()")
                 db, ver = cur.fetchone()

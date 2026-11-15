@@ -83,7 +83,7 @@ def main():
 
     url = dsn()
     print("== الاتصال بقاعدة Supabase ==")
-    with psycopg.connect(url, connect_timeout=25, sslmode="require", autocommit=False) as con:
+    with psycopg.connect(url, connect_timeout=25, sslmode=(os.getenv("LAMHAH_PG_SSLMODE") or "require").strip(), autocommit=False) as con:
         with con.cursor() as cur:
             cur.execute("SELECT current_database(), version()")
             db, ver = cur.fetchone()

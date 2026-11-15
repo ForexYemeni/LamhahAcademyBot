@@ -48,6 +48,9 @@ REQUIRED_TABLES = {
     "certificate_requests", "instructor_settings", "schema_migrations",
 }
 REQUIRED_MIGRATION = "12.3.0"
+# نمط SSL لاتصالات PostgreSQL — الإنتاج يتطلب SSL افتراضياً (Supabase).
+# يمكن تخفيفه محلياً عبر LAMHAH_PG_SSLMODE (مثلاً prefer لخادم تطوير بلا SSL).
+PG_SSLMODE = (os.getenv("LAMHAH_PG_SSLMODE") or "require").strip() or "require"
 
 
 # =====================================================================
@@ -641,7 +644,7 @@ def get_pool():
                     open=True,
                     name="lamhah-pool",
                     kwargs={
-                        "sslmode": "require",
+                        "sslmode": PG_SSLMODE,
                         "connect_timeout": 15,
                         "application_name": "lamhah-bot",
                         "row_factory": dict_row,
@@ -713,7 +716,7 @@ def ensure_schema() -> None:
         return
     with open(schema_sql, encoding="utf-8") as fh:
         script = fh.read()
-    with psycopg.connect(dsn, sslmode="require", connect_timeout=25, autocommit=False) as pcon:
+    with psycopg.connect(dsn, sslmode=PG_SSLMODE, connect_timeout=25, autocommit=False) as pcon:
         with pcon.cursor() as cur:
             cur.execute(script)
             pcon.commit()

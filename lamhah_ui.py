@@ -310,3 +310,152 @@ def restore_report_html(report) -> str:
     return card(BADGE["backup"], "تقرير الاستعادة", report.get("title", ""),
                 facts, [("📌 ملاحظات", report.get("notes") or ["—"])],
                 report.get("footer", "أعد تشغيل البوت لتفعيل أي ملفات محدثة"))
+
+
+# =====================================================================
+# لوحة القائمة الرئيسية الملونة — بلاطات كبيرة ملونة لكل قسم (PIL)
+# تيليجرام لا يسمح لأي بوت بتلوين خلفيات الأزرار؛ لذلك نرسم لوحة قائمة
+# كاملة الألوان كصورة فاخرة تظهر فوق أزرار التنقل الفعلية.
+# =====================================================================
+import os as _os
+
+_DASH_FONT = _os.path.join(_os.path.dirname(_os.path.abspath(__file__)), "fonts", "Amiri-Regular.ttf")
+
+# أقسام كل دور بألوانها الخاصة — نفس مسميات أزرار القوائم الفعلية
+MENU_SECTIONS = {
+    "admin": [
+        ("#2563EB", "إدارة المستخدمين"), ("#7C3AED", "الأكاديمية والدورات"),
+        ("#059669", "المالية والمدفوعات"), ("#EA580C", "التواصل والدعم"),
+        ("#D97706", "محادثات الأعضاء"), ("#CA8A04", "الشهادات والتقارير"),
+        ("#DC2626", "النظام والأمان"), ("#991B1B", "الخزنة السيادية"),
+        ("#0D9488", "تراخيص التنزيل"), ("#4F46E5", "الاختبارات"),
+        ("#BE123C", "تشغيل الأكاديمية"),
+    ],
+    "instructor": [
+        ("#7C3AED", "دوراتي"), ("#4F46E5", "اختباراتي"),
+        ("#2563EB", "الفصول المباشرة"), ("#0D9488", "طلابي"),
+        ("#059669", "مستحقاتي"), ("#CA8A04", "بيانات السحب"),
+        ("#DB2777", "تقييماتي"),
+    ],
+    "student": [
+        ("#7C3AED", "الدورات"), ("#2563EB", "دوراتي"),
+        ("#4F46E5", "الاختبارات"), ("#CA8A04", "شهاداتي"),
+        ("#059669", "المحفظة"), ("#0D9488", "الدعوات والإحالات"),
+        ("#DB2777", "الاشتراكات"), ("#0891B2", "الحضور"),
+        ("#475569", "الأسئلة الشائعة"), ("#C2410C", "المسابقات"),
+        ("#65A30D", "المتصدرون"), ("#334155", "حسابي"),
+        ("#EA580C", "الدعم الفني"), ("#D97706", "المحادثات"),
+        ("#B45309", "مساعد لمحة الذكي"),
+    ],
+    "supervisor": [
+        ("#4F46E5", "الأقسام المصرح بها"), ("#EA580C", "التواصل مع الإدارة"),
+    ],
+}
+
+
+def _pil_ar(value: str) -> str:
+    """تهيئة نص عربي للرسم في PIL (تشكيل + اتجاه من اليمين لليسار).
+    تُستخدم فقط عندما لا يدعم Pillow محرك raqm؛ مع raqm يُرسم النص الخام مباشرة."""
+    try:
+        import arabic_reshaper
+        from bidi.algorithm import get_display
+        return get_display(arabic_reshaper.reshape(str(value)))
+    except Exception:
+        return str(value)
+
+
+def _has_raqm() -> bool:
+    try:
+        from PIL import features
+        return bool(features.check("raqm"))
+    except Exception:
+        return False
+
+
+_RAQM = None  # يُحسم مرة واحدة
+
+
+def _ar_text(draw, xy, text, font, fill, anchor="mm"):
+    """رسم نص عربي بشكل صحيح: مع raqm يُرسم الخام باتجاه rtl (تشكيل تلقائي)،
+    وبدونه يُشكَّل يدوياً ثم يُرسم. يمنع التشويه المزدوج في كلا الحالين."""
+    global _RAQM
+    if _RAQM is None:
+        _RAQM = _has_raqm()
+    if _RAQM:
+        draw.text(xy, str(text), font=font, fill=fill, anchor=anchor, direction="rtl")
+    else:
+        draw.text(xy, _pil_ar(text), font=font, fill=fill, anchor=anchor)
+
+
+def _ar_width(draw, text, font) -> float:
+    global _RAQM
+    if _RAQM is None:
+        _RAQM = _has_raqm()
+    if _RAQM:
+        return draw.textlength(str(text), font=font, direction="rtl")
+    return draw.textlength(_pil_ar(text), font=font)
+
+
+def render_menu_dashboard(role: str, force: bool = False):
+    """رسم لوحة القائمة الرئيسية الملونة كصورة PNG وإرجاع مسارها (أو None عند أي فشل).
+    تُخزن في data/menus ويُعاد استخدامها — إن فشل الرسم تعود الواجهة للشعار الرسمي."""
+    sections = MENU_SECTIONS.get(role)
+    if not sections:
+        return None
+    try:
+        from PIL import Image, ImageDraw, ImageFont
+        W, PAD, GAP, TILE_H, HEAD, FOOT = 1080, 44, 26, 168, 168, 84
+        cols = 2
+        rows = (len(sections) + cols - 1) // cols
+        H = HEAD + rows * TILE_H + (rows - 1) * GAP + FOOT
+        img = Image.new("RGB", (W, H), "#0B1220")
+        draw = ImageDraw.Draw(img)
+        # تدرج خلفية عمودي هادئ (كحلي داكن → أزرق ليلي)
+        top, bot = (11, 18, 32), (22, 35, 61)
+        for y in range(H):
+            t = y / max(H - 1, 1)
+            draw.line([(0, y), (W, y)], fill=tuple(int(a + (b - a) * t) for a, b in zip(top, bot)))
+        font_big = ImageFont.truetype(_DASH_FONT, 74)
+        font_mid = ImageFont.truetype(_DASH_FONT, 40)
+        # الترويسة
+        _ar_text(draw, (W // 2, 58), "أكاديمية لمحة", font_big, "#E5B567")
+        draw.text((W // 2, 126), "L A M H A H   A C A D E M Y", font=font_mid, fill="#93A4C3", anchor="mm")
+        draw.line([(PAD, 152), (W - PAD, 152)], fill="#E5B567", width=2)
+        tile_w = (W - PAD * 2 - GAP * (cols - 1)) // cols
+        f_badge = ImageFont.truetype(_DASH_FONT, 52)
+        for i, (color, label) in enumerate(sections):
+            r, c = divmod(i, cols)
+            x0 = PAD + c * (tile_w + GAP)
+            if len(sections) % cols == 1 and r == rows - 1:
+                x0 = PAD + (tile_w + GAP) // 2  # آخر بلاطة مفردة في المنتصف
+            y0 = HEAD + r * (TILE_H + GAP)
+            x1, y1 = x0 + tile_w, y0 + TILE_H
+            draw.rounded_rectangle((x0, y0, x1, y1), radius=26, fill=color)
+            draw.rounded_rectangle((x0, y0, x1, y1), radius=26, outline="#FFFFFF", width=2)
+            # شارة دائرية بيضاء بالحرف الأول على يمين البلاطة (RTL)
+            bx, br = x1 - 64, 42
+            cy = y0 + TILE_H // 2
+            draw.ellipse((bx - br, cy - br, bx + br, cy + br), fill="#FFFFFF")
+            _ar_text(draw, (bx, cy + 2), label[0], f_badge, color)
+            # نص القسم: يتصغر تلقائياً حتى يدخل المساحة المتاحة
+            max_w = tile_w - (br * 2 + 42) - 34
+            size = 46
+            while size > 26:
+                f_label = ImageFont.truetype(_DASH_FONT, size)
+                if _ar_width(draw, label, f_label) <= max_w:
+                    break
+                size -= 2
+            _ar_text(draw, (x1 - br * 2 - 44, cy), label, f_label, "#FFFFFF", anchor="rm")
+        draw.line([(PAD, H - 62), (W - PAD, H - 62)], fill="#2A3A5C", width=2)
+        _ar_text(draw, (W // 2, H - 40), "اختر القسم من الأزرار أسفل هذه اللوحة",
+                 font_mid, "#93A4C3")
+        out_dir = _os.path.join(_os.getenv("LAMHAH_DATA_DIR")
+                                or _os.path.join(_os.path.dirname(_os.path.abspath(__file__)), "data"),
+                                "menus")
+        _os.makedirs(out_dir, exist_ok=True)
+        path = _os.path.join(out_dir, f"dashboard_{role}.png")
+        if force or not _os.path.isfile(path):
+            img.save(path, "PNG")
+        return path
+    except Exception:
+        return None

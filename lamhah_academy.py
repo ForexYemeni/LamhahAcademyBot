@@ -27,7 +27,8 @@ import shutil
 import sqlite3
 # PostgreSQL حقيقي فوق psycopg3: Pool + ترجمة لهجة SQLite + معاملات متوافقة.
 # يُفعَّل فقط عند ضبط DATABASE_URL؛ بدونه يعمل التطوير المحلي على SQLite.
-from lamhah_pg import (install as _install_postgres_compat,
+from lamhah_pg import (PG_SSLMODE as _PG_SSLMODE,
+                       install as _install_postgres_compat,
                        validate_schema as _pg_validate_schema,
                        ensure_schema as _pg_ensure_schema,
                        ensure_admin_account as _pg_ensure_admin,
@@ -55,7 +56,7 @@ from telegram.ext import (Defaults, Application, CommandHandler, MessageHandler,
 
 # ---------------------------------------------------------------------
 # إصدار لمحة 13.6 — تجربة التعلم الفاخرة + خزنة النسخ الاحتياطي والاستعادة
-VERSION = "13.9.1"
+VERSION = "13.9.2"
 # الإعدادات العامة (متغيرات البيئة)
 # ---------------------------------------------------------------------
 TOKEN = (os.getenv("BOT_TOKEN") or "").strip().replace("\r", "").replace("\n", "")
@@ -1601,6 +1602,27 @@ async def send_branded_panel(target, caption, keyboard=None):
     return await target.reply_text(text, reply_markup=keyboard)
 
 
+async def send_menu_dashboard(target, caption, keyboard=None, role="student"):
+    """القائمة الرئيسية بلوحة ملونة كاملة: بلاطات كبيرة ملونة لكل قسم تُرسم وتُرسل
+    كصورة فاخرة فوق أزرار التنقل الفعلية — وعند أي فشل تعود للشعار الرسمي تلقائياً."""
+    png = None
+    try:
+        png = ui.render_menu_dashboard(role)
+    except Exception as exc:
+        log.warning("تعذر رسم لوحة القائمة الملونة: %s", exc)
+    text = str(caption or "")
+    if png and os.path.isfile(png):
+        try:
+            if len(text) <= 1000:
+                return await target.reply_photo(photo=png, caption=text,
+                                                reply_markup=keyboard)
+            await target.reply_photo(photo=png)
+            return await target.reply_text(text, reply_markup=keyboard)
+        except Exception as exc:
+            log.warning("تعذر إرسال لوحة القائمة الملونة: %s", exc)
+    return await send_branded_panel(target, caption, keyboard)
+
+
 async def send_long(target, chat_id, text, kb=None):
     """إرسال نص طويل مقسّماً على عدة رسائل (حد تيليجرام 4096)."""
     if isinstance(text, EliteHTML):
@@ -2293,19 +2315,20 @@ async def _start_core(update, context, from_conversation=False):
     r = role_of(u.id)
     if r == "instructor":
         n_pending = q("SELECT COUNT(*) AS c FROM courses WHERE approval='pending' AND instructor_id=?", (s["id"],), "one")["c"] if s else 0
-        await update.message.reply_text(
+        await send_menu_dashboard(
+            update.message,
             f"🧑‍🏫 أهلاً بك يا {s['full_name']} — لوحة المدرب\n"
             f"دوراتك قيد المراجعة: {n_pending}",
-            reply_markup=INSTRUCTOR_KB)
+            INSTRUCTOR_KB, "instructor")
         return
     if r == "supervisor":
-        await send_branded_panel(
+        await send_menu_dashboard(
             update.message,
             elite_card("مساحة الإشراف", "أهلاً بك في مساحة المشرف",
                        [elite_stat("الصلاحيات", "الأقسام المصرح بها فقط", "🛡")],
                        ["تظهر هنا أدوات الإشراف الممنوحة لحسابك فقط."],
                        "LAMHAH ACADEMY"),
-            _menu_keyboard_for(u.id, s))
+            _menu_keyboard_for(u.id, s), "supervisor")
         return
     if s:
         # رسالة ترحيب ذكية قابلة للتخصيص من إعدادات الأكاديمية
@@ -2317,7 +2340,7 @@ async def _start_core(update, context, from_conversation=False):
                "للانضمام اضغط «🟪 📝 التسجيل» 👇")
         await send_branded_panel(update.message, msg, REGISTER_KB)
         return
-    await send_branded_panel(update.message, msg, _menu_keyboard_for(u.id, s))
+    await send_menu_dashboard(update.message, msg, _menu_keyboard_for(u.id, s), "student")
 
 
 async def cmd_cancel(update: Update, context: ContextTypes.DEFAULT_TYPE):
@@ -6881,13 +6904,13 @@ async def admin_panel_msg(update, context):
              elite_stat("برامج منشورة", live, "◈"),
              elite_stat("مدفوعات تنتظر المراجعة", pend, "◇"),
              elite_stat("دورات تنتظر الاعتماد", pc, "◷")]
-    await send_branded_panel(
+    await send_menu_dashboard(
         update.message,
         elite_card("مركز القيادة والإدارة", "مرحباً بك في منظومة التحكم المركزية",
                    facts, ["راقب الأداء وراجع الطلبات وأدر التجربة التعليمية من مكان واحد.",
                            "اختر مساحة العمل من لوحة الإدارة أدناه."],
                    "التميز يبدأ من الإدارة — LAMHAH ELITE"),
-        ADMIN_KB)
+        ADMIN_KB, "admin")
 
 
 async def admin_panel(update: Update, context: ContextTypes.DEFAULT_TYPE):
@@ -9780,7 +9803,7 @@ async def bkrtest_cb(update: Update, context: ContextTypes.DEFAULT_TYPE):
             return
         import psycopg
         counts = {}
-        with psycopg.connect(os.getenv("DATABASE_URL"), sslmode="require") as con:
+        with psycopg.connect(os.getenv("DATABASE_URL"), sslmode=_PG_SSLMODE) as con:
             with con.cursor() as cur:
                 for t in ("students", "courses", "lessons", "enrollments", "certificates"):
                     cur.execute(f'SELECT count(*) FROM "{schema}"."{t}"')
@@ -13673,7 +13696,7 @@ def register_handlers(app: Application, persist=False):
 def _pg_runtime_columns():
     """ترحيل أعمدة التشغيل لوضع PostgreSQL (Idempotent — إضافي فقط ولا يمس البيانات)."""
     import psycopg
-    with psycopg.connect(os.getenv("DATABASE_URL"), sslmode="require", autocommit=True) as con:
+    with psycopg.connect(os.getenv("DATABASE_URL"), sslmode=_PG_SSLMODE, autocommit=True) as con:
         with con.cursor() as cur:
             cur.execute("ALTER TABLE lessons ADD COLUMN IF NOT EXISTS is_published BIGINT NOT NULL DEFAULT 1")
 
