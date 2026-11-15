@@ -54,7 +54,7 @@ from telegram.ext import (Defaults, Application, CommandHandler, MessageHandler,
 
 # ---------------------------------------------------------------------
 # إصدار لمحة 13.6 — تجربة التعلم الفاخرة + خزنة النسخ الاحتياطي والاستعادة
-VERSION = "13.7.0"
+VERSION = "13.8.0"
 # الإعدادات العامة (متغيرات البيئة)
 # ---------------------------------------------------------------------
 TOKEN = (os.getenv("BOT_TOKEN") or "").strip().replace("\r", "").replace("\n", "")
@@ -1558,37 +1558,36 @@ class EliteHTML(str):
 
 
 def elite_card(title, subtitle="", facts=None, body=None, footer=""):
-    """بطاقة HTML فاخرة: علامة ذهبية، عنوان غامق، صندوق حقائق blockquote، تذييل.
-    كل المحتوى الديناميكي يمر عبر esc() — آمنة ضد كسر تحليل HTML بالبناء."""
-    parts = ["✦ <b>L A M H A H  E L I T E</b> ✦",
-             ELITE_RULE,
-             f"◆ <b>{ui.esc(title)}</b>"]
+    """بطاقة نصية نظيفة 100% — بلا أي وسوم HTML إطلاقاً (لا شيء يظهر كرموز غريبة).
+    الهوية البصرية الفاخرة تأتي من البانرات المصورة، وهذه البطاقة تاقت بالأسفل."""
+    lines = [ELITE_BRAND, ELITE_RULE, f"◆  {title}"]
     if subtitle:
-        parts.append(f"<i>{ui.esc(subtitle)}</i>")
+        lines.extend([str(subtitle), ELITE_THIN_RULE])
     rows = [str(f) for f in (facts or []) if f]
     if rows:
-        parts.append("<blockquote>" + "\n".join(ui.esc(r) for r in rows) + "</blockquote>")
+        lines.extend(["", "▎ الملخص"])
+        lines.extend([f"  {r}" for r in rows])
     if body:
         items = [body] if isinstance(body, str) else body
         clean = [str(x) for x in items if x]
         if clean:
-            parts.append("▎ <b>إرشادات</b>")
-            parts.append("\n".join("✧ " + ui.esc(x) for x in clean))
+            lines.extend(["", "▎ إرشادات"])
+            lines.extend([f"• {x}" for x in clean])
     if footer:
-        parts.append(ELITE_RULE + "\n<i>" + ui.esc(footer) + "</i>")
-    return EliteHTML("\n".join(parts), banner_title=str(title or ""), banner_subtitle=str(subtitle or ""))
+        lines.extend(["", ELITE_RULE, f"✧ {footer}"])
+    return "\n".join(lines)
 
 
 def elite_stat(label, value, icon="✦"):
-    """سطر حقائق نصي — يعمل في البطاقات HTML وفي النص العادي على السواء."""
+    """سطر حقائق نصي نظيف."""
     return f"{icon}  {label}  │  {value}"
 
 
 _BANNER_CACHE = {}
 
 def build_luxury_banner(title, subtitle=""):
-    """بانر مصور فاخر: خلفية داكنة متدرجة، إطار ذهبي مزدوج، الشعار الرسمي،
-    العنوان بخط أميري مع تشكيل عربي سليم. يُبنى مرة واحدة ويُخزَّن في data/banners."""
+    """بانر مصور فاخر نقي: خلفية كحلية متدرجة، إطار ذهبي مزدوج، معينات زوايا،
+    العنوان بخط أميري مع تشكيل عربي سليم. تايوغرافيا نظيفة — بلا لصق أي شعار."""
     try:
         from PIL import Image, ImageDraw, ImageFont
     except Exception:
@@ -1602,34 +1601,40 @@ def build_luxury_banner(title, subtitle=""):
         d = ImageDraw.Draw(img)
         for y in range(H):
             t = y / H
-            d.line([(0, y), (W, y)], fill=(int(10 + 16 * t), int(13 + 18 * t), int(26 + 30 * t)))
-        GOLD, GOLD_DIM, CREAM = (212, 175, 55), (150, 126, 60), (241, 236, 220)
-        d.rectangle([22, 22, W - 22, H - 22], outline=GOLD, width=4)
-        d.rectangle([34, 34, W - 34, H - 34], outline=GOLD_DIM, width=2)
-        for cx, cy in ((22, 22), (W - 22, 22), (22, H - 22), (W - 22, H - 22)):
-            d.text((cx, cy), "✦", font=None, fill=GOLD, anchor="mm") if False else None
-        font_title = ImageFont.truetype(os.path.join(APP_ROOT, "fonts", "Amiri-Regular.ttf"), 84)
-        font_sub = ImageFont.truetype(os.path.join(APP_ROOT, "fonts", "Amiri-Regular.ttf"), 44)
-        font_brand = ImageFont.truetype(os.path.join(APP_ROOT, "fonts", "Amiri-Regular.ttf"), 34)
-        # الشعار الرسمي أعلى البانر (إن وجد)
-        top_y = 96
-        if os.path.isfile(BRAND_LOGO_PATH):
-            try:
-                lg = Image.open(BRAND_LOGO_PATH).convert("RGBA")
-                scale = min(230 / lg.height, 460 / lg.width)
-                lg = lg.resize((max(1, int(lg.width * scale)), max(1, int(lg.height * scale))))
-                img.paste(lg, ((W - lg.width) // 2, 58), lg)
-                top_y = 58 + lg.height + 34
-            except Exception:
-                pass
-        d.line([(W * 0.30, top_y - 16), (W * 0.70, top_y - 16)], fill=GOLD_DIM, width=2)
-        d.text((W / 2, top_y + 56), _certificate_arabic(str(title or "")),
-               font=font_title, fill=CREAM, anchor="mm")
+            d.line([(0, y), (W, y)], fill=(int(10 + 14 * t), int(13 + 16 * t), int(26 + 26 * t)))
+        GOLD, GOLD_DIM, CREAM = (212, 175, 55), (158, 132, 64), (243, 238, 222)
+        fp = os.path.join(APP_ROOT, "fonts", "Amiri-Regular.ttf")
+        f_title = ImageFont.truetype(fp, 92)
+        f_sub = ImageFont.truetype(fp, 46)
+        f_brand = ImageFont.truetype(fp, 34)
+
+        def _star(dr, cx, cy, r, fill=GOLD):
+            """نجمة رباعية ذهبية مرسومة يدوياً — لا تعتمد على رموز الخط (صفر tofu)."""
+            k = r * 0.28
+            dr.polygon([(cx, cy - r), (cx + k, cy - k), (cx + r, cy), (cx + k, cy + k),
+                        (cx, cy + r), (cx - k, cy + k), (cx - r, cy), (cx - k, cy - k)], fill=fill)
+
+        # الإطار المزدوج الفاخر + نجمة الزوايا
+        d.rectangle([26, 26, W - 26, H - 26], outline=GOLD, width=4)
+        d.rectangle([42, 42, W - 42, H - 42], outline=GOLD_DIM, width=1)
+        for cx, cy in ((26, 26), (W - 26, 26), (26, H - 26), (W - 26, H - 26)):
+            _star(d, cx, cy, 18)
+        # التركيب المركزي
+        cy_mid = H / 2 - 30
+        if not subtitle:
+            cy_mid += 34
+        _star(d, W / 2, cy_mid - 74, 16, GOLD_DIM)
+        d.text((W / 2, cy_mid + 46), _certificate_arabic(str(title or "")),
+               font=f_title, fill=CREAM, anchor="mm")
+        d.line([(W * 0.37, cy_mid + 132), (W * 0.63, cy_mid + 132)], fill=GOLD, width=3)
         if subtitle:
-            d.text((W / 2, top_y + 158), _certificate_arabic(str(subtitle)),
-                   font=font_sub, fill=GOLD, anchor="mm")
-        d.text((W / 2, H - 66), "✦  L A M H A H  E L I T E  ✦",
-               font=font_brand, fill=GOLD_DIM, anchor="mm")
+            d.text((W / 2, cy_mid + 192), _certificate_arabic(str(subtitle)),
+                   font=f_sub, fill=GOLD, anchor="mm")
+        brand = "L A M H A H  E L I T E"
+        bw = d.textlength(brand, font=f_brand)
+        d.text((W / 2, H - 84), brand, font=f_brand, fill=GOLD_DIM, anchor="mm")
+        _star(d, W / 2 - bw / 2 - 34, H - 84, 12, GOLD_DIM)
+        _star(d, W / 2 + bw / 2 + 34, H - 84, 12, GOLD_DIM)
         out_dir = os.path.join(_DATA_ROOT, "banners")
         os.makedirs(out_dir, exist_ok=True)
         import hashlib as _h
@@ -1642,25 +1647,25 @@ def build_luxury_banner(title, subtitle=""):
         return None
 
 
-async def send_branded_panel(target, caption, keyboard=None):
-    """لوحات البداية: بانر فاخر مصور للبطاقات HTML، والشعار الرسمي كاحتياط،
-    والنص البطاقي كامل (ينقسم تلقائياً إن تجاوز حد 1024 حرفاً للتعليق)."""
-    is_html = isinstance(caption, EliteHTML)
-    pm = ParseMode.HTML if is_html else None
+async def send_branded_panel(target, caption, keyboard=None, banner_title=None, banner_subtitle=None):
+    """لوحات البداية: بانر مصور فاخر عند تمرير banner_title، والنص البطاقي يُرسل
+    نصاً نظيفاً بلا أي parse_mode (صفر احتمال لظهور وسوم أو كسر تحليل)."""
     text = str(caption or "")
     photo = None
-    if is_html:
-        photo = build_luxury_banner(caption.banner_title, caption.banner_subtitle) or BRAND_LOGO_PATH
+    if banner_title:
+        photo = build_luxury_banner(banner_title, banner_subtitle or "")
+    if not photo and os.path.isfile(BRAND_LOGO_PATH):
+        photo = BRAND_LOGO_PATH
     if photo and os.path.isfile(photo):
         try:
             if len(text) <= 1000:
                 return await target.reply_photo(photo=photo, caption=text,
-                                                parse_mode=pm, reply_markup=keyboard)
-            await target.reply_photo(photo=photo, parse_mode=pm)
-            return await target.reply_text(text, parse_mode=pm, reply_markup=keyboard)
+                                                reply_markup=keyboard)
+            await target.reply_photo(photo=photo)
+            return await target.reply_text(text, reply_markup=keyboard)
         except Exception as exc:
             log.warning("تعذر إظهار لوحة لمحة المصورة: %s", exc)
-    return await target.reply_text(text, parse_mode=pm, reply_markup=keyboard)
+    return await target.reply_text(text, reply_markup=keyboard)
 
 
 async def send_long(target, chat_id, text, kb=None):
@@ -2367,7 +2372,8 @@ async def _start_core(update, context, from_conversation=False):
                        [elite_stat("الصلاحيات", "الأقسام المصرح بها فقط", "🛡")],
                        ["تظهر هنا أدوات الإشراف الممنوحة لحسابك فقط."],
                        "LAMHAH ACADEMY"),
-            _menu_keyboard_for(u.id, s))
+            _menu_keyboard_for(u.id, s),
+            banner_title="مساحة الإشراف", banner_subtitle="أهلاً بك في مساحة المشرف")
         return
     if s:
         # رسالة ترحيب ذكية قابلة للتخصيص من إعدادات الأكاديمية
@@ -2377,9 +2383,11 @@ async def _start_core(update, context, from_conversation=False):
         msg = (f"🎓 أهلاً بك في {name}!\n\n"
                "منصة تعليمية متكاملة: دورات ودروس واختبارات وشهادات معتمدة.\n"
                "للانضمام اضغط «📝 التسجيل» 👇")
-        await send_branded_panel(update.message, msg, REGISTER_KB)
+        await send_branded_panel(update.message, msg, REGISTER_KB,
+                           banner_title=name, banner_subtitle="أنشئ حسابك وابدأ رحلتك")
         return
-    await send_branded_panel(update.message, msg, _menu_keyboard_for(u.id, s))
+    await send_branded_panel(update.message, msg, _menu_keyboard_for(u.id, s),
+                           banner_title=name, banner_subtitle="لوحتك التعليمية في مكان واحد")
 
 
 async def cmd_cancel(update: Update, context: ContextTypes.DEFAULT_TYPE):
@@ -2910,7 +2918,7 @@ async def lesson_complete_cb(update: Update, context: ContextTypes.DEFAULT_TYPE)
             [elite_stat("نسبة الإنجاز", "100%", "✓"), elite_stat("الدروس", f"{done}/{total}", "▤"),
              elite_stat("الحالة", "مكتملة", "◆")],
             ["أحسنت! لقد أتممت جميع الدروس المطلوبة."],
-            "LAMHAH ACADEMY • LEARNING COMPLETED", parse_mode=ParseMode.HTML),
+            "LAMHAH ACADEMY • LEARNING COMPLETED"),
             reply_markup=InlineKeyboardMarkup(cert_rows))
     else:
         await qry.message.reply_text(f"✅ أُكمل الدرس بنجاح.\nتقدمك الفعلي في الدورة: {done}/{total} ({pct}%).")
@@ -3886,7 +3894,7 @@ async def refpayout_start_cb(update: Update, context: ContextTypes.DEFAULT_TYPE)
     await qry.message.reply_text(elite_card("طريقة السحب", "اختر وسيلة الاستلام المتاحة",
         [elite_stat("الخطوة", "1 من 3", "◆")],
         ["اختر محفظتك أو وسيلة التحويل من الأزرار التالية."],
-        "LAMHAH ACADEMY • PAYOUT SETTINGS", parse_mode=ParseMode.HTML), reply_markup=InlineKeyboardMarkup(kb))
+        "LAMHAH ACADEMY • PAYOUT SETTINGS"), reply_markup=InlineKeyboardMarkup(kb))
 
 async def refpayout_provider_cb(update: Update, context: ContextTypes.DEFAULT_TYPE):
     qry = update.callback_query
@@ -5246,7 +5254,9 @@ async def ins_panel(update: Update, context: ContextTypes.DEFAULT_TYPE):
                    facts, ["من هنا تدير برامجك التعليمية ومحتواك وطلابك.",
                            "تابع التقييمات والجلسات والمستحقات من الأدوات أدناه."],
                    "نصنع المعرفة معاً — LAMHAH ELITE"),
-        INSTRUCTOR_KB)
+        INSTRUCTOR_KB,
+        banner_title="مركز قيادة المدرب",
+        banner_subtitle=(s["full_name"] if s else "مرحباً بك في مساحة المدربين"))
 
 
 async def ins_courses(update: Update, context: ContextTypes.DEFAULT_TYPE):
@@ -6949,7 +6959,9 @@ async def admin_panel_msg(update, context):
                    facts, ["راقب الأداء وراجع الطلبات وأدر التجربة التعليمية من مكان واحد.",
                            "اختر مساحة العمل من لوحة الإدارة أدناه."],
                    "التميز يبدأ من الإدارة — LAMHAH ELITE"),
-        ADMIN_KB)
+        ADMIN_KB,
+        banner_title="مركز القيادة والإدارة",
+        banner_subtitle="مرحباً بك في منظومة التحكم المركزية")
 
 
 async def admin_panel(update: Update, context: ContextTypes.DEFAULT_TYPE):
@@ -12687,7 +12699,7 @@ async def menu_handler(update: Update, context: ContextTypes.DEFAULT_TYPE):
                         "limit": "أدخل عدداً صحيحاً من 1 إلى 100 تنزيل."}
             await msg.reply_text(elite_card("القيمة غير صالحة", f"لم يتم تغيير {labels.get(field, 'الإعداد')}.",
                 [elite_stat("الدورة", course_by_id(cid)["title"][:40] if course_by_id(cid) else "غير متاحة", "📚")],
-                [guidance.get(field, "أعد المحاولة."), "لم يتم حفظ أي تغيير بعد."], "LAMHAH ELITE  •  VALIDATION", parse_mode=ParseMode.HTML))
+                [guidance.get(field, "أعد المحاولة."), "لم يتم حفظ أي تغيير بعد."], "LAMHAH ELITE  •  VALIDATION"))
         return
     if text == "🔙 لوحة الإدارة" and is_admin(uid):
         await admin_panel_msg(update, context)
@@ -12902,7 +12914,7 @@ async def vault_dashboard(update, context):
       "✦ حذف انتقائي للدورات والشهادات والمستخدمين.",
       "✦ تصفير شامل للبيانات التعليمية مع الاحتفاظ بالمدير والإعدادات ووسائل الدفع وكلمة مرور الخزنة.",
       "✦ نسخة احتياطية إلزامية، وتأكيدان قبل العمليات النهائية.",
-      "✦ تنتهي الجلسة تلقائياً بعد خمس دقائق."],"LAMHAH • RESTRICTED OPERATIONS", parse_mode=ParseMode.HTML),reply_markup=kb)
+      "✦ تنتهي الجلسة تلقائياً بعد خمس دقائق."],"LAMHAH • RESTRICTED OPERATIONS"),reply_markup=kb)
 
 async def vault_cb(update, context):
     qy=update.callback_query; uid=qy.from_user.id; data=qy.data.split(":",1)[1] if ":" in qy.data else ""
@@ -13048,7 +13060,7 @@ async def download_request_cb(update, context):
     for m in methods: lines.append(f"• {m['method_name']}: {m['payment_details']}")
     lines += ["","بعد التحويل أرسل صورة الإيصال أو ملف PDF، أو اكتب رقم العملية/مرجع التحويل هنا لإكمال الطلب."]
     context.user_data["dl_wait_reference"]=req["id"]
-    await qy.message.reply_text(elite_card("اتفاقية ترخيص التنزيل","مراجعة مالية قبل فتح التنزيل",[],lines,"LAMHAH • LICENSED DOWNLOAD", parse_mode=ParseMode.HTML))
+    await qy.message.reply_text(elite_card("اتفاقية ترخيص التنزيل","مراجعة مالية قبل فتح التنزيل",[],lines,"LAMHAH • LICENSED DOWNLOAD"))
 
 async def download_reference_input(update,context):
     rid=context.user_data.pop("dl_wait_reference",None); ref=(update.message.text or "").strip()
@@ -13550,6 +13562,38 @@ async def cb_router(update: Update, context: ContextTypes.DEFAULT_TYPE):
     except Exception:
         pass
 
+async def _global_error_handler(update, context):
+    """آخر خط دفاع: أي استثناء من أي معالج يُسجَّل ويعرض سببه الحقيقي للمدير فوراً
+    بدل الصمت التام — فلا توجد عملية «لا تستجيب» دون سبب معروض."""
+    try:
+        log.exception("استثناء غير معالج", exc_info=context.error)
+    except Exception:
+        pass
+    uid = 0
+    try:
+        if update and update.effective_user:
+            uid = update.effective_user.id
+    except Exception:
+        pass
+    if not uid or not is_admin(uid):
+        return
+    err = context.error if context else None
+    detail = f"{type(err).__name__}: {err}"[:300] if err else "غير معروف"
+    msg = ("⚠️ تعذر تنفيذ العملية\nسبب الخطأ: " + ui.esc(detail) +
+           "\nأعد المحاولة، وإن تكرر أرسل هذه الرسالة للدعم الفني.")
+    try:
+        target = None
+        if update:
+            target = update.effective_message or (
+                update.callback_query.message if update.callback_query else None)
+        if target:
+            await target.reply_text(msg)
+        elif update and update.callback_query:
+            await update.callback_query.answer("⚠️ " + detail, show_alert=True)
+    except Exception:
+        pass
+
+
 # ------------------------- المهام الدورية -------------------------
 async def maintenance_job(context: ContextTypes.DEFAULT_TYPE):
     """تُنفذ كل 6 ساعات: نسخ احتياطي، انتهاء/تذكير الاشتراكات، ترقية المكافآت، انتهاء الإيقاف المؤقت."""
@@ -13695,6 +13739,8 @@ def register_handlers(app: Application, persist=False):
     app.add_handler(CallbackQueryHandler(cb_router))
     # 5) القائمة النصية — الأخيرة دائماً، فلا تعمل أبداً فوق محادثة نشطة
     app.add_handler(MessageHandler(filters.TEXT & ~filters.COMMAND, menu_handler))
+    # مُبلّغ الأخطاء العالمي: لا صمت بعد اليوم — المدير يرى سبب أي خلل فوراً
+    app.add_error_handler(_global_error_handler)
     log.info("سُجلت معالجات V5: %d محادثة + أوامر + وسائط + أزرار + قائمة", 7)
 
 
