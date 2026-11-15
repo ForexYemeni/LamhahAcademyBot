@@ -1,0 +1,8 @@
+python-telegram-bot==22.8
+python-dotenv>=1.0
+reportlab>=4.2,<5
+qrcode[pil]>=7.4,<9
+arabic-reshaper>=3.0,<4
+python-bidi>=0.4.2,<1
+psycopg[binary]>=3.2,<4
+psycopg-pool>=3.2,<4
