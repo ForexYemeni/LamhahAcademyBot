@@ -6,7 +6,7 @@ ENV_FILE="$HOME/.config/lamhah/bot.env"
 if [ -f "$ENV_FILE" ]; then set -a; source "$ENV_FILE"; set +a; fi
 DB_PATH="$APP_DIR/data/lamhah_v12.db"
 [ -s "$DB_PATH" ] || { echo "ERROR: V12 database is missing or empty: $DB_PATH" >&2; exit 20; }
-export LAMHAH_APP_DIR="$APP_DIR" LAMHAH_DB="$DB_PATH"
+export LAMHAH_APP_DIR="$APP_DIR" LAMHAH_DB="$DB_PATH" LAMHAH_REQUIRE_PERSISTENT_DB=0
 export LAMHAH_BACKUP_DIR="$APP_DIR/backups" LAMHAH_LOG="$APP_DIR/logs/lamhah.log"
 export LAMHAH_CERT_DIR="$APP_DIR/certs" LAMHAH_PERSIST="$APP_DIR/lamhah_persistence.pickle"
 mkdir -p "$LAMHAH_BACKUP_DIR" "$APP_DIR/logs" "$LAMHAH_CERT_DIR"

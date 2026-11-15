@@ -40,16 +40,25 @@ from telegram.ext import (Defaults, Application, CommandHandler, MessageHandler,
 
 # ---------------------------------------------------------------------
 # إصدار لمحة 11 — حذف آمن للدورات والطلاب مع نسخ SQLite احتياطية مفحوصة
-VERSION = "12.5.0"
+VERSION = "12.8.0"
 # الإعدادات العامة (متغيرات البيئة)
 # ---------------------------------------------------------------------
 TOKEN = (os.getenv("BOT_TOKEN") or "").strip().replace("\r", "").replace("\n", "")
 ADMIN_ID = int((os.getenv("ADMIN_ID") or "6195038575").strip() or "6195038575")
-DB = os.getenv("LAMHAH_DB", "lamhah.db")
-BACKUP_DIR = os.getenv("LAMHAH_BACKUP_DIR", "backups")
-LOG_FILE = os.getenv("LAMHAH_LOG", "lamhah.log")
-CERT_DIR = os.getenv("LAMHAH_CERT_DIR", "certs")
-PERSIST_FILE = os.getenv("LAMHAH_PERSIST", "lamhah_persistence.pickle")
+APP_ROOT = os.path.dirname(os.path.abspath(__file__))
+_CONFIGURED_DB = (os.getenv("LAMHAH_DB") or "").strip()
+# Never scatter runtime files across the current working directory. In production,
+# infrlo_start.sh requires LAMHAH_DB to point to a mounted persistent directory.
+_DEFAULT_DATA_ROOT = os.path.join(APP_ROOT, "data")
+_DATA_ROOT = os.path.abspath(os.path.expanduser(
+    os.getenv("LAMHAH_DATA_DIR") or
+    (os.path.dirname(os.path.abspath(os.path.expanduser(_CONFIGURED_DB))) if _CONFIGURED_DB else _DEFAULT_DATA_ROOT)
+))
+DB = os.path.abspath(os.path.expanduser(_CONFIGURED_DB)) if _CONFIGURED_DB else os.path.join(_DATA_ROOT, "lamhah_v12.db")
+BACKUP_DIR = os.getenv("LAMHAH_BACKUP_DIR", os.path.join(_DATA_ROOT, "backups"))
+LOG_FILE = os.getenv("LAMHAH_LOG", os.path.join(_DATA_ROOT, "logs", "lamhah.log"))
+CERT_DIR = os.getenv("LAMHAH_CERT_DIR", os.path.join(_DATA_ROOT, "certs"))
+PERSIST_FILE = os.getenv("LAMHAH_PERSIST", os.path.join(_DATA_ROOT, "lamhah_persistence.pickle"))
 
 # مساعد لمحة الذكي (اختياري): أي واجهة متوافقة مع OpenAI Chat Completions
 AI_BASE = (os.getenv("LAMHAH_AI_BASE") or "").strip().rstrip("/")
@@ -158,9 +167,15 @@ def btn_re(*keys):
 
 
 def student_kb(lang="ar", role="student"):
-    # لا تُنشأ واجهة طالب لأي حساب إداري، حتى لو استُدعيت هذه الدالة بالخطأ.
+    # واجهة الطالب حصرية للحسابات التي ما زال دورها student.
     if role == "admin":
         return ADMIN_KB_EN if lang == "en" else ADMIN_KB
+    if role == "instructor":
+        return INSTRUCTOR_KB_EN if lang == "en" else INSTRUCTOR_KB
+    if role == "supervisor":
+        return ReplyKeyboardMarkup([["🔙 لوحة الإدارة"]], resize_keyboard=True)
+    if role != "student":
+        return REGISTER_KB
     rows = [
         [btext("courses", lang), btext("my_courses", lang)],
         [btext("quizzes", lang), btext("certs", lang)],
@@ -171,10 +186,6 @@ def student_kb(lang="ar", role="student"):
         [btext("support", lang), btext("chat", lang)],
         [btext("ai", lang)],
     ]
-    if role == "admin":
-        rows.append([ADMIN_HOME])
-    elif role == "instructor":
-        rows.append([INSTRUCTOR_HOME])
     return ReplyKeyboardMarkup(rows, resize_keyboard=True)
 
 # عودة زر «📝 التسجيل» للخلفية عند الترحيب بالزوار
@@ -210,7 +221,6 @@ INSTRUCTOR_KB = ReplyKeyboardMarkup([
     ["➕ فصل مباشر", "🗓 افتتاح حضور"],
     ["👥 طلابي", "💰 مستحقاتي"],
     ["💳 بيانات السحب", "⭐ تقييماتي"],
-    [STUDENT_HOME],
 ], resize_keyboard=True)
 
 INSTRUCTOR_KB_EN = ReplyKeyboardMarkup([
@@ -219,7 +229,7 @@ INSTRUCTOR_KB_EN = ReplyKeyboardMarkup([
     ["➕ Create Exam", "🎥 Live Classes"],
     ["🗓 Open Attendance", "💰 My Dues"],
     ["👥 My Students", "💳 Payout Method"],
-    ["⭐ My Ratings", STUDENT_HOME],
+    ["⭐ My Ratings"],
 ], resize_keyboard=True)
 
 # ---------------------------------------------------------------------
@@ -914,15 +924,8 @@ def setup_database():
                 (method_key,method_name,payment_details,enabled,updated_at) VALUES(?,?,'',0,?)""",
                        (key, name, stamp))
 
-        # خطط الاشتراك الافتراضية (معطلة حتى يضبطها المدير)
-        if con.execute("SELECT COUNT(*) FROM sub_plans").fetchone()[0] == 0:
-            for nm, tier, desc in [
-                ("العضوية الأساسية", 1, "وصول للدورات المشمولة بالعضوية الأساسية"),
-                ("العضوية الاحترافية", 2, "مجموعة دورات أوسع تشمل الاحترافية"),
-                ("عضوية VIP", 3, "جميع الدورات المشمولة بالاشتراك دون استثناء"),
-            ]:
-                con.execute("""INSERT INTO sub_plans(name,tier,price,duration_days,description,enabled)
-                    VALUES(?,?,0,30,?,0)""", (nm, tier, desc))
+        # لا ننشئ باقات عضوية وهمية تلقائياً. تنشئ الإدارة باقاتها الفعلية فقط.
+        # تبقى أي خطط قديمة في قاعدة البيانات دون حذف، ويمكن للإدارة تعديلها أو تعطيلها.
 
         # ترحيل حالة الحساب للطلاب القدامى (من عمود is_banned القديم — مرة واحدة لكل صف)
         con.execute("""UPDATE students SET account_state='banned'
@@ -1374,31 +1377,48 @@ def clear_pseudo(context):
 # =====================================================================
 TG_LIMIT = 4000
 
-# هوية بصرية نصية موحدة لبطاقات لمحة — متوافقة مع Telegram دون تغيير Parse Mode.
-ELITE_BRAND = "✦ LAMHAH ELITE  •  أكاديمية لمحة"
+# هوية بصرية موحدة لبطاقات لمحة — متوافقة مع Telegram دون Parse Mode.
+ELITE_BRAND = "✦  L A M H A H  A C A D E M Y  ✦"
 ELITE_RULE = "━━━━━━━━━━━━━━━━━━━━"
+ELITE_THIN_RULE = "┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄"
+BRAND_LOGO_PATH = os.path.join(APP_ROOT, "assets", "lamhah_official_logo.jpg")
 
 
 def elite_card(title, subtitle="", facts=None, body=None, footer=""):
-    """يبني بطاقة موحدة ذات تدرج بصري واضح وآمن للنصوص العربية."""
-    lines = [ELITE_BRAND, ELITE_RULE, f"✧ {title}"]
+    """بطاقة نصية بهرم بصري ثابت: هوية، عنوان، تفاصيل، إرشادات، تذييل."""
+    lines = [ELITE_BRAND, ELITE_RULE, f"◆  {title}"]
     if subtitle:
-        lines.append(f"{subtitle}")
+        lines.extend([str(subtitle), ELITE_THIN_RULE])
     if facts:
-        lines.extend(["", "┌─ ✦ التفاصيل"])
-        lines.extend([f"│ {item}" for item in facts if item])
-        lines.append("└────────────────")
+        lines.extend(["", "▎ ملخص المساحة"])
+        lines.extend([f"  {item}" for item in facts if item])
     if body:
         if isinstance(body, str):
             body = [body]
-        lines.extend(["", *[str(x) for x in body if x]])
+        clean_body = [str(x) for x in body if x]
+        if clean_body:
+            lines.extend(["", "▎ إرشادات"])
+            lines.extend([f"• {item}" for item in clean_body])
     if footer:
-        lines.extend(["", ELITE_RULE, footer])
+        lines.extend(["", ELITE_RULE, f"✧ {footer}"])
     return "\n".join(lines)
 
 
 def elite_stat(label, value, icon="✦"):
-    return f"{icon} {label}: {value}"
+    return f"{icon}  {label}  │  {value}"
+
+
+async def send_branded_panel(target, caption, keyboard=None):
+    """إظهار شعار الأكاديمية الحقيقي أعلى لوحات البداية مع fallback آمن."""
+    try:
+        if os.path.isfile(BRAND_LOGO_PATH):
+            with open(BRAND_LOGO_PATH, "rb") as logo:
+                return await target.reply_photo(
+                    photo=logo, caption=str(caption or "")[:1024],
+                    reply_markup=keyboard)
+    except Exception as exc:
+        log.warning("تعذر إظهار شعار لمحة في لوحة البداية: %s", exc)
+    return await target.reply_text(caption, reply_markup=keyboard)
 
 
 async def send_long(target, chat_id, text, kb=None):
@@ -1536,8 +1556,8 @@ async def send_lesson_msg(bot, chat_id, lesson, kb=None, idx=None, total=None, s
         ["━━━━━━━━━━━━━━━━━━━━", "✦ اقرأ المحتوى بالترتيب، ثم افتح المرفقات المرفقة بالدرس.",
          "✦ استخدم السابق/التالي للتنقل، والمفضلة لحفظ الدرس، وملاحظاتي لتدوين أهم النقاط."],
         "LAMHAH ELITE  •  LEARNING EXPERIENCE")
-    # لوحة التحكم والتنقل تظهر قبل المحتوى حتى تبقى مرجعاً واضحاً للطالب.
-    await bot.send_message(chat_id=chat_id, text=intro, reply_markup=kb)
+    # أرسل بطاقة الدرس أولاً دون أزرار؛ تظهر أدوات التنقل بعد النص والمرفقات.
+    await bot.send_message(chat_id=chat_id, text=intro)
     if body:
         await send_long(bot, chat_id, elite_card("محتوى الدرس", "✦ المادة التعليمية", [], [body],
                                                    "انتهى النص التعليمي"))
@@ -1563,7 +1583,9 @@ async def send_lesson_msg(bot, chat_id, lesson, kb=None, idx=None, total=None, s
             await bot.send_message(chat_id, f"⚠️ تعذر إرسال المرفق {i} من درس «{lesson['title']}». حاول فتحه مجدداً أو تواصل مع المدرب.")
         await asyncio.sleep(0.12)
     if assets:
-        await bot.send_message(chat_id, f"اكتملت مرفقات الدرس ({total_assets}). استخدم لوحة التنقل أعلى الدرس للمتابعة.")
+        await bot.send_message(chat_id, f"اكتملت مرفقات الدرس ({total_assets}). أدوات الدرس بالأسفل.")
+    if kb:
+        await bot.send_message(chat_id, "إجراءات الدرس والتنقل", reply_markup=kb)
 
 # =====================================================================
 #  الشهادات: إصدار + PDF فاخر + QR + تحقق عام
@@ -1639,8 +1661,7 @@ def _certificate_arabic(value):
 
 def build_certificate_pdf(student_name, course_title, code, grade, bot_user, bot_name=None,
                           kind="completion"):
-    """توليد شهادة PDF فاخرة بخط عربي ورمز QR للتحقق، مع نوع الشهادة وتقدير قابل للتخصيص.
-    يرجع المسار أو None."""
+    """إنشاء شهادة A4 أفقية بطابع مؤسسي فاخر، عربية سليمة وقابلة للطباعة."""
     try:
         from reportlab.pdfgen import canvas
         from reportlab.lib.pagesizes import A4, landscape
@@ -1663,80 +1684,122 @@ def build_certificate_pdf(student_name, course_title, code, grade, bot_user, bot
         os.makedirs(CERT_DIR, exist_ok=True)
         path = os.path.join(CERT_DIR, f"cert_{code}.pdf")
         W, H = landscape(A4)
-
-        def A(t):
-            return _certificate_arabic(t)
-
-        navy, gold, cream = HexColor("#1F3A5F"), HexColor("#C9A227"), HexColor("#FFFDF5")
-        c = canvas.Canvas(path, pagesize=landscape(A4))
+        A = lambda value: _certificate_arabic(str(value or ""))
+        navy = HexColor("#101D36")
+        navy2 = HexColor("#1D3154")
+        gold = HexColor("#B99145")
+        pale_gold = HexColor("#E8D6A8")
+        ivory = HexColor("#FBF8F0")
+        ink = HexColor("#26344A")
+        muted = HexColor("#68758A")
+        c = canvas.Canvas(path, pagesize=landscape(A4), pageCompression=1)
         pdfmetrics.registerFont(TTFont("ArF", font_path))
-        c.setFillColor(cream)
-        c.rect(0, 0, W, H, fill=1, stroke=0)
-        c.setStrokeColor(navy)
-        c.setLineWidth(7)
-        c.rect(26, 26, W - 52, H - 52)
-        c.setStrokeColor(gold)
-        c.setLineWidth(1.6)
-        c.rect(40, 40, W - 80, H - 80)
-        # ترويسة
-        c.setFillColor(navy)
-        c.setFont("ArF", 26)
-        c.drawCentredString(W / 2, H - 88, A(bot_name or get_setting("bot_name", DEFAULT_BOT_NAME)))
-        c.setFillColor(gold)
-        c.setFont("ArF", 15)
-        c.drawCentredString(W / 2, H - 112, A("LAMHAH ACADEMY — PREMIUM"))
-        c.setFillColor(navy)
-        c.setFont("ArF", 42)
-        c.drawCentredString(W / 2, H - 170, A("شهادة حضور" if kind == "attendance" else "شهادة إتمام دورة تدريبية"))
-        c.setFont("ArF", 17)
-        c.drawCentredString(W / 2, H - 215, A("تشهد إدارة الأكاديمية بأن الطالب/الطالبة"))
-        # اسم الطالب
-        c.setFillColor(gold)
-        c.setFont("ArF", 38)
-        c.drawCentredString(W / 2, H - 268, A(student_name))
-        c.setStrokeColor(gold)
-        c.setLineWidth(1)
-        c.line(W / 2 - 180, H - 282, W / 2 + 180, H - 282)
-        c.setFillColor(navy)
-        c.setFont("ArF", 17)
-        c.drawCentredString(W / 2, H - 318, A("قد أتمّ بنجاح جميع متطلبات دورة"))
-        c.setFont("ArF", 29)
-        c.drawCentredString(W / 2, H - 358, A(course_title))
-        if grade is not None:
-            gl = ""
+        c.setTitle(f"شهادة {student_name} - {course_title}")
+        c.setAuthor(bot_name or get_setting("bot_name", DEFAULT_BOT_NAME))
+
+        # ورق عاجي وإطار مزدوج مع زوايا زخرفية دقيقة.
+        c.setFillColor(ivory); c.rect(0, 0, W, H, fill=1, stroke=0)
+        c.setFillColor(navy); c.rect(0, H-13, W, 13, fill=1, stroke=0)
+        c.rect(0, 0, W, 13, fill=1, stroke=0)
+        c.setStrokeColor(navy); c.setLineWidth(3.2); c.rect(22, 22, W-44, H-44, fill=0, stroke=1)
+        c.setStrokeColor(gold); c.setLineWidth(1.1); c.rect(31, 31, W-62, H-62, fill=0, stroke=1)
+        c.setStrokeColor(pale_gold); c.setLineWidth(0.65); c.rect(39, 39, W-78, H-78, fill=0, stroke=1)
+        # زوايا هندسية بسيطة تحافظ على الطابع الرسمي.
+        for x, sx in ((48, 1), (W-48, -1)):
+            for y, sy in ((48, 1), (H-48, -1)):
+                c.setStrokeColor(gold); c.setLineWidth(1.25)
+                c.line(x, y, x+22*sx, y); c.line(x, y, x, y+22*sy)
+                c.circle(x+7*sx, y+7*sy, 2.1, stroke=1, fill=0)
+
+        # الشعار الرسمي المرفق من المستخدم — يُستخدم كما هو دون إعادة رسمه.
+        cx = W/2
+        logo_path = BRAND_LOGO_PATH
+        if os.path.isfile(logo_path):
             try:
-                gv = float(grade)
-                gl = (" — تقدير ممتاز" if gv >= 90 else " — تقدير جيد جداً" if gv >= 80
-                      else " — تقدير جيد" if gv >= 70 else " — تقدير مقبول")
+                c.setFillColor(navy); c.roundRect(cx-34, H-111, 68, 68, 8, fill=1, stroke=0)
+                c.setStrokeColor(gold); c.setLineWidth(1.2)
+                c.roundRect(cx-34, H-111, 68, 68, 8, fill=0, stroke=1)
+                c.drawImage(ImageReader(logo_path), cx-30, H-107, width=60, height=60,
+                            preserveAspectRatio=True, mask="auto")
+            except Exception as logo_exc:
+                log.warning("تعذر إدراج الشعار الرسمي في الشهادة: %s", logo_exc)
+                c.setFillColor(navy); c.circle(cx, H-77, 25, fill=1, stroke=0)
+                c.setFillColor(pale_gold); c.setFont("ArF", 18); c.drawCentredString(cx, H-84, A("ل"))
+        else:
+            c.setFillColor(navy); c.circle(cx, H-77, 25, fill=1, stroke=0)
+            c.setFillColor(pale_gold); c.setFont("ArF", 18); c.drawCentredString(cx, H-84, A("ل"))
+        c.setFillColor(navy); c.setFont("ArF", 18)
+        c.drawCentredString(W/2, H-132, A(bot_name or get_setting("bot_name", DEFAULT_BOT_NAME)))
+        c.setFillColor(gold); c.setFont("ArF", 8.5)
+        c.drawCentredString(W/2, H-148, "L A M H A H   A C A D E M Y")
+        c.setStrokeColor(pale_gold); c.setLineWidth(0.8)
+        c.line(W/2-118, H-158, W/2+118, H-158)
+
+        title = "شهادة حضور" if kind == "attendance" else "شهادة إتمام دورة تدريبية"
+        c.setFillColor(navy); c.setFont("ArF", 28)
+        c.drawCentredString(W/2, H-198, A(title))
+        c.setFillColor(muted); c.setFont("ArF", 14)
+        c.drawCentredString(W/2, H-225, A("تُمنح هذه الشهادة بكل فخر وتقدير إلى"))
+
+        # اسم المستفيد بخط بارز مع خط ذهبي تحته.
+        name = str(student_name or "")
+        name_size = 31 if len(name) < 24 else (27 if len(name) < 34 else 23)
+        c.setFillColor(gold); c.setFont("ArF", name_size)
+        c.drawCentredString(W/2, H-267, A(name))
+        c.setStrokeColor(gold); c.setLineWidth(1.35)
+        c.line(W/2-150, H-288, W/2+150, H-288)
+
+        statement = "وذلك لاجتيازه متطلبات البرنامج التدريبي بنجاح" if kind != "attendance" else "وذلك لمشاركته وحضوره البرنامج التدريبي"
+        c.setFillColor(ink); c.setFont("ArF", 14)
+        c.drawCentredString(W/2, H-316, A(statement))
+        course = str(course_title or "")
+        course_size = 23 if len(course) < 34 else (19 if len(course) < 48 else 16)
+        c.setFillColor(navy2); c.setFont("ArF", course_size)
+        c.drawCentredString(W/2, H-350, A(course))
+        if grade is not None:
+            try:
+                gv=float(grade)
+                grade_label = "ممتاز" if gv >= 90 else "جيد جداً" if gv >= 80 else "جيد" if gv >= 70 else "مقبول"
+                grade_text = f"التقدير: {grade_label}  ·  الدرجة: {fmt_amt(grade)}٪"
+                c.setFillColor(muted); c.setFont("ArF", 12)
+                c.drawCentredString(W/2, H-375, A(grade_text))
             except Exception:
                 pass
-            c.setFont("ArF", 16)
-            c.drawCentredString(W / 2, H - 390, A(f"بدرجة نهائية {fmt_amt(grade)}%{gl}"))
-        # التاريخ والكود
-        c.setFont("ArF", 14)
-        c.drawCentredString(W / 2, 118, A(f"تاريخ الإصدار: {today()}"))
-        c.setFont("ArF", 13)
-        c.drawCentredString(W / 2, 92, A("للتحقق من صحة الشهادة أرسل الكود إلى بوت الأكاديمية كما هو أو بالأمر /verify"))
-        c.setFont("ArF", 18)
-        c.drawCentredString(W / 2, 66, code)
-        # QR
-        try:
-            if qrcode:
+
+        # فاصل سفلي ومعلومات التوثيق.
+        c.setStrokeColor(pale_gold); c.setLineWidth(0.8)
+        c.line(76, 105, W-76, 105)
+        c.setFillColor(muted); c.setFont("ArF", 10)
+        c.drawCentredString(W/2, 86, A(f"تاريخ الإصدار: {today()}"))
+        c.setFillColor(navy); c.setFont("Helvetica-Bold", 11)
+        c.drawCentredString(W/2, 66, str(code))
+        c.setFillColor(muted); c.setFont("ArF", 8.5)
+        c.drawCentredString(W/2, 51, A("وثيقة قابلة للتحقق عبر بوت الأكاديمية باستخدام رقم الشهادة"))
+
+        # رمز QR للتحقق، مع احتفاظ الشهادة بمعلوماتها النصية عند تعذر QR.
+        if qrcode:
+            try:
                 url = f"https://t.me/{bot_user}?start=verify_{code}"
-                img = qrcode.make(url)
-                buf = io.BytesIO()
-                img.save(buf, format="PNG")
-                buf.seek(0)
-                c.drawImage(ImageReader(buf), 70, 52, width=120, height=120)
-        except Exception as exc:
-            log.warning("تعذر توليد QR: %s", exc)
-        # توقيع (قابل للتخصيص من إعدادات الأكاديمية)
-        c.setFont("ArF", 13)
-        c.drawRightString(W - 80, 70, A(get_setting("cert_sign", "الإدارة العامة للأكاديمية")))
+                qr = qrcode.QRCode(version=3, error_correction=qrcode.constants.ERROR_CORRECT_M, box_size=4, border=2)
+                qr.add_data(url); qr.make(fit=True)
+                img = qr.make_image(fill_color="#101D36", back_color="#FBF8F0")
+                buf=io.BytesIO(); img.save(buf, format="PNG"); buf.seek(0)
+                c.drawImage(ImageReader(buf), 52, 48, width=48, height=48, preserveAspectRatio=True, mask="auto")
+            except Exception as exc:
+                log.warning("تعذر توليد QR: %s", exc)
+
+        # ختم وتوقيع الإدارة.
+        sx, sy = W-111, 76
+        c.setStrokeColor(gold); c.setLineWidth(1.4); c.circle(sx, sy, 28, fill=0, stroke=1)
+        c.setStrokeColor(pale_gold); c.circle(sx, sy, 23, fill=0, stroke=1)
+        c.setFillColor(navy); c.setFont("ArF", 8)
+        c.drawCentredString(sx, sy-3, A("معتمدة"))
+        c.setFillColor(ink); c.setFont("ArF", 9)
+        c.drawRightString(W-72, 48, A(get_setting("cert_sign", "الإدارة العامة للأكاديمية")))
         org = get_setting("cert_org", "")
         if org:
-            c.setFont("ArF", 11)
-            c.drawString(80, 70, A(org))
+            c.setFillColor(muted); c.setFont("ArF", 8)
+            c.drawString(112, 48, A(org))
         c.save()
         return path
     except Exception as exc:
@@ -1844,14 +1907,14 @@ def _valid_certificate_pdf(path):
 
 
 async def _deliver_v12_certificate(bot, student, cert, bot_user):
-    path = cert.get("pdf_path") if isinstance(cert, dict) else cert["pdf_path"]
-    if not _valid_certificate_pdf(path):
-        path = build_certificate_pdf(cert["student_name"], cert["course_title"],
-                                     cert["code"], cert["grade"], bot_user, kind="completion")
-        if path and _valid_certificate_pdf(path):
-            q("UPDATE certificates SET pdf_path=? WHERE id=?", (path, cert["id"]))
-        else:
-            path = None
+    # أعد بناء PDF دائماً لضمان استخدام أحدث قالب وعدم إعادة إرسال تصميم قديم مخزّن.
+    path = build_certificate_pdf(cert["student_name"], cert["course_title"],
+                                 cert["code"], cert["grade"], bot_user,
+                                 kind=(cert.get("kind") if isinstance(cert, dict) else cert["kind"]) or "completion")
+    if path and _valid_certificate_pdf(path):
+        q("UPDATE certificates SET pdf_path=? WHERE id=?", (path, cert["id"]))
+    else:
+        path = None
     msg = (f"🏆 مبروك {student['full_name']}!\nتم اعتماد طلب شهادة إتمام دورة «{cert['course_title']}»."
            f"\n\n🔑 رقم الشهادة: {cert['code']}\nيمكن التحقق منها عبر /verify")
     try:
@@ -1863,7 +1926,7 @@ async def _deliver_v12_certificate(bot, student, cert, bot_user):
             if header != b"%PDF-":
                 raise RuntimeError("ملف الشهادة ليس PDF صالحاً")
             await bot.send_document(student["telegram_id"], f, caption=msg,
-                                    filename=f"LAMHAH_Certificate_{cert['code']}.pdf", protect_content=True)
+                                    filename=f"LAMHAH_Certificate_{cert['code']}.pdf", protect_content=False)
     except Exception as exc:
         log.exception("تعذر تجهيز أو إرسال شهادة V12: %s", exc)
         await notify_admins(bot, f"⚠️ تعذر إرسال ملف شهادة {cert['code']} للطالب {student['full_name']}.\nالتفاصيل: {str(exc)[:250]}")
@@ -2036,12 +2099,21 @@ async def _start_core(update, context, from_conversation=False):
         await update.message.reply_text("⛔ حسابك موقوف حالياً. تواصل مع الدعم الفني.")
         return
     r = role_of(u.id)
-    if r == "instructor" and not from_conversation:
+    if r == "instructor":
         n_pending = q("SELECT COUNT(*) AS c FROM courses WHERE approval='pending' AND instructor_id=?", (s["id"],), "one")["c"] if s else 0
         await update.message.reply_text(
             f"🧑‍🏫 أهلاً بك يا {s['full_name']} — لوحة المدرب\n"
             f"دوراتك قيد المراجعة: {n_pending}",
             reply_markup=INSTRUCTOR_KB)
+        return
+    if r == "supervisor":
+        await send_branded_panel(
+            update.message,
+            elite_card("مساحة الإشراف", "أهلاً بك في مساحة المشرف",
+                       [elite_stat("الصلاحيات", "الأقسام المصرح بها فقط", "🛡")],
+                       ["تظهر هنا أدوات الإشراف الممنوحة لحسابك فقط."],
+                       "LAMHAH ACADEMY"),
+            _menu_keyboard_for(u.id, s))
         return
     if s:
         # رسالة ترحيب ذكية قابلة للتخصيص من إعدادات الأكاديمية
@@ -2051,9 +2123,9 @@ async def _start_core(update, context, from_conversation=False):
         msg = (f"🎓 أهلاً بك في {name}!\n\n"
                "منصة تعليمية متكاملة: دورات ودروس واختبارات وشهادات معتمدة.\n"
                "للانضمام اضغط «📝 التسجيل» 👇")
-        await update.message.reply_text(msg, reply_markup=REGISTER_KB)
+        await send_branded_panel(update.message, msg, REGISTER_KB)
         return
-    await update.message.reply_text(msg, reply_markup=student_kb(s["lang"] or "ar", "student"))
+    await send_branded_panel(update.message, msg, _menu_keyboard_for(u.id, s))
 
 
 async def cmd_cancel(update: Update, context: ContextTypes.DEFAULT_TYPE):
@@ -2082,7 +2154,7 @@ async def cmd_lang(update: Update, context: ContextTypes.DEFAULT_TYPE):
     new_lang = "en" if (s["lang"] or "ar") == "ar" else "ar"
     q("UPDATE students SET lang=? WHERE id=?", (new_lang, s["id"]))
     msg = "🌐 تم تغيير اللغة إلى العربية." if new_lang == "ar" else "🌐 Language switched to English."
-    await update.message.reply_text(msg, reply_markup=student_kb(new_lang, role_of(update.effective_user.id)))
+    await update.message.reply_text(msg, reply_markup=_menu_keyboard_for(update.effective_user.id, get_student(update.effective_user.id)))
 
 
 def _verify_result_text(code):
@@ -2095,6 +2167,8 @@ def _verify_result_text(code):
     kind = row["kind"] or "completion"
     if status == "revoked":
         head = "⛔ هذه الشهادة ملغاة وغير معتمدة حالياً"
+    elif status == "suspended":
+        head = "⏸ هذه الشهادة موقوفة مؤقتاً ولا يمكن اعتمادها حالياً"
     elif status == "replaced":
         head = "♻️ هذه الشهادة أُعيد إصدارها برقم جديد (هذا الرقم لم يعد سارياً)"
     else:
@@ -2260,7 +2334,7 @@ async def save_country(update: Update, context: ContextTypes.DEFAULT_TYPE):
         "✅ اكتمل تسجيلك في أكاديمية لمحة!\n\n"
         "• تصفح «📚 الدورات التعليمية» للبدء\n"
         "• رابط الإحالة الخاص بك في «🎁 دعوة صديق»",
-        reply_markup=student_kb(row["lang"] or "ar", role_of(u.id)))
+        reply_markup=_menu_keyboard_for(u.id, row))
     return ConversationHandler.END
 
 # ------------------------- قوائم الطالب -------------------------
@@ -2270,7 +2344,7 @@ async def student_courses_list(update: Update, context: ContextTypes.DEFAULT_TYP
     rows = courses_published()
     if not rows:
         await update.message.reply_text("لا توجد دورات متاحة حالياً، تابعنا قريباً 🌟",
-                                        reply_markup=student_kb("ar", role_of(update.effective_user.id)))
+                                        reply_markup=_menu_keyboard_for(update.effective_user.id, get_student(update.effective_user.id)))
         return
     kb = []
     for i in range(0, len(rows), 2):
@@ -3127,6 +3201,9 @@ async def my_certificates_cb(update: Update, context: ContextTypes.DEFAULT_TYPE)
     qry = update.callback_query
     await qry.answer()
     uid = qry.from_user.id
+    if role_of(uid) != "student":
+        await qry.answer("هذه الخدمة متاحة لحساب الطالب فقط. افتح لوحة دورك الحالي.", show_alert=True)
+        return
     rows = q("SELECT * FROM certificates WHERE telegram_id=? ORDER BY id DESC", (uid,), "all")
     student = get_student(uid)
     requests = q("""SELECT r.* FROM certificate_requests r JOIN students s ON s.id=r.student_id
@@ -3138,8 +3215,10 @@ async def my_certificates_cb(update: Update, context: ContextTypes.DEFAULT_TYPE)
                      f" · {req['course_title_snapshot']} · #{req['id']}")
     kb = []
     for cert in rows:
-        if cert["status"] == "active":
-            lines.append(f"🎓 {cert['course_title']}\n🔑 {cert['code']}")
+        status = cert["status"] or "active"
+        state = {"active":"سارية ✅", "suspended":"موقوفة مؤقتاً ⏸", "revoked":"ملغاة ⛔", "replaced":"مستبدلة ♻️"}.get(status, status)
+        lines.append(f"🎓 {cert['course_title']} · {state}\n🔑 {cert['code']}")
+        if status == "active":
             kb.append([InlineKeyboardButton(f"📥 تحميل {cert['course_title'][:24]}", callback_data=f"certdl:{cert['id']}")])
     await swap(qry, "\n\n".join(lines) if rows or requests else "لا توجد شهادات أو طلبات حتى الآن.",
                InlineKeyboardMarkup(kb) if kb else None)
@@ -3169,7 +3248,7 @@ async def my_certificates(update: Update, context: ContextTypes.DEFAULT_TYPE):
     kb = []
     for r in rows:
         st = (r["status"] or "active")
-        flag = " ⛔ (ملغاة)" if st == "revoked" else (" ♻️ (بديلة)" if st == "replaced" else "")
+        flag = " ⛔ (ملغاة)" if st == "revoked" else (" ⏸ (موقوفة)" if st == "suspended" else (" ♻️ (بديلة)" if st == "replaced" else ""))
         kind = " — شهادة حضور" if r["kind"] == "attendance" else ""
         lines.append(f"• {r['course_title']}{kind}{flag}\n  🔑 {r['code']} — {r['created_at']}")
         if st == "active":
@@ -3182,6 +3261,9 @@ async def my_certificates(update: Update, context: ContextTypes.DEFAULT_TYPE):
 async def certdl_cb(update: Update, context: ContextTypes.DEFAULT_TYPE):
     qry = update.callback_query
     await qry.answer()
+    if role_of(qry.from_user.id) != "student":
+        await qry.answer("تنزيل الشهادات من واجهة الطالب فقط.", show_alert=True)
+        return
     try:
         cert_id = int(qry.data.split(":", 1)[1])
     except (ValueError, IndexError):
@@ -3195,15 +3277,14 @@ async def certdl_cb(update: Update, context: ContextTypes.DEFAULT_TYPE):
         await qry.answer("هذه الشهادة غير سارية (ملغاة أو بديلة)", show_alert=True)
         return
 
-    path = (cert["pdf_path"] or "").strip()
-    if not _valid_certificate_pdf(path):
-        path = build_certificate_pdf(cert["student_name"], cert["course_title"],
-                                     cert["code"], cert["grade"], bot_username(context),
-                                     kind=cert["kind"] or "completion")
-        if path and _valid_certificate_pdf(path):
-            q("UPDATE certificates SET pdf_path=? WHERE id=?", (path, cert["id"]))
-        else:
-            path = None
+    # إعادة التوليد مقصودة حتى يحصل كل طالب على القالب الفاخر الأحدث، حتى لو كان لديه PDF قديم صالح.
+    path = build_certificate_pdf(cert["student_name"], cert["course_title"],
+                                 cert["code"], cert["grade"], bot_username(context),
+                                 kind=cert["kind"] or "completion")
+    if path and _valid_certificate_pdf(path):
+        q("UPDATE certificates SET pdf_path=? WHERE id=?", (path, cert["id"]))
+    else:
+        path = None
 
     try:
         if not _valid_certificate_pdf(path):
@@ -3219,7 +3300,9 @@ async def certdl_cb(update: Update, context: ContextTypes.DEFAULT_TYPE):
                 caption=(f"🏆 شهادتك المعتمدة في دورة «{cert['course_title']}»\n"
                          f"🔑 رقم الشهادة: {cert['code']}\n"
                          "احتفظ بالملف ويمكنك مشاركته أو طباعته."),
-                protect_content=True,
+                # شهادة الطالب هي الملف الوحيد القابل للتنزيل دون ترخيص محتوى.
+                # بقية ملفات الدروس تظل محمية وتخضع لمسار الترخيص الحالي.
+                protect_content=False,
                 read_timeout=60,
                 write_timeout=60)
         log.info("Certificate PDF delivered: certificate_id=%s telegram_id=%s", cert["id"], qry.from_user.id)
@@ -3579,8 +3662,9 @@ async def academy_chat_start(update: Update, context: ContextTypes.DEFAULT_TYPE)
         who="أنت" if m["sender_role"]=="user" else "الإدارة"
         lines.append(f"{who} · {m['created_at']}\n{m['body']}")
     lines.append("\nأرسل رسالتك الآن، وستصل مباشرة إلى فريق الإدارة. يمكنك إنهاء المحادثة من الزر أدناه.")
+    await update.message.reply_text("\n\n".join(lines))
     kb = InlineKeyboardMarkup([[InlineKeyboardButton("🔴 إنهاء المحادثة", callback_data=f"chatend:{thread['id']}")]])
-    await update.message.reply_text("\n\n".join(lines), reply_markup=kb)
+    await update.message.reply_text("إجراءات المحادثة", reply_markup=kb)
 
 async def academy_chat_end_confirm_cb(update: Update, context: ContextTypes.DEFAULT_TYPE):
     qry = update.callback_query
@@ -3651,6 +3735,8 @@ async def ps_academy_chat(update, context, payload):
     st=student_by_id(thread["student_id"])
     await notify_staff(context.bot,f"💬 رسالة جديدة في محادثة #{tid}\nالعضو: {st['full_name'] if st else 'عضو'} · Telegram ID: {update.effective_user.id}\n\n{text[:1200]}",kb,key="tickets")
     await update.message.reply_text("📨 وصلت رسالتك إلى الإدارة. ستظهر إجابتهم داخل هذه المحادثة.")
+    await update.message.reply_text("إجراءات المحادثة", reply_markup=InlineKeyboardMarkup(
+        [[InlineKeyboardButton("🔴 إنهاء المحادثة", callback_data=f"chatend:{tid}")]]))
 
 async def admin_chat_inbox(update: Update, context: ContextTypes.DEFAULT_TYPE):
     uid=update.effective_user.id
@@ -3686,7 +3772,9 @@ async def ps_admin_chat_reply(update, context, payload):
     q("INSERT INTO academy_chat_messages(thread_id,sender_telegram_id,sender_role,body,created_at) VALUES(?,?,'admin',?,?)",(tid,update.effective_user.id,text[:3500],now()))
     q("UPDATE academy_chat_threads SET updated_at=?,last_sender_role='admin' WHERE id=?",(now(),tid))
     context.user_data.pop("ps:admin_chat_reply",None)
-    await notify(context.bot,thread["telegram_id"],f"👑 رد الإدارة · محادثة #{tid}\n\n{text[:3000]}\n\nيمكنك متابعة الرد من زر «💬 محادثة الإدارة».")
+    student_chat_kb = InlineKeyboardMarkup([[InlineKeyboardButton("💬 متابعة المحادثة", callback_data=f"chatback:{tid}")],
+                                             [InlineKeyboardButton("🔴 إنهاء المحادثة", callback_data=f"chatend:{tid}")]])
+    await notify(context.bot,thread["telegram_id"],f"👑 رد الإدارة · محادثة #{tid}\n\n{text[:3000]}\n\nيمكنك متابعة الرد أو إنهاء المحادثة من الأزرار بالأسفل.",student_chat_kb)
     await update.message.reply_text("✅ تم إرسال ردك إلى العضو.")
 
 # ------------------------- الاشتراكات -------------------------
@@ -3695,7 +3783,7 @@ async def subs_view(update: Update, context: ContextTypes.DEFAULT_TYPE):
         return
     s = get_student(update.effective_user.id)
     sub = active_sub(s["id"])
-    plans = q("SELECT * FROM sub_plans WHERE enabled=1 ORDER BY tier", fetch="all")
+    plans = q("SELECT * FROM sub_plans WHERE enabled=1 ORDER BY tier,id", fetch="all")
     lines=[]
     facts=[]
     if sub:
@@ -3728,8 +3816,18 @@ async def subs_view(update: Update, context: ContextTypes.DEFAULT_TYPE):
         included=q("SELECT COUNT(*) AS c FROM courses WHERE sub_tier>0 AND sub_tier<=? AND is_published=1 AND approval='approved'",(p["tier"],),"one")["c"]
         label=f"✦ {p['name']} · {money(p['price']) if p['price'] else 'مجانية'} · {p['duration_days']} يوم"
         kb.append([InlineKeyboardButton(label[:60],callback_data=f"subspreview:{p['id']}")])
-    card=elite_card("مركز العضويات", "اختر العضوية التي تناسب مسارك التعليمي", facts, lines,
-                    "LAMHAH ELITE  •  MEMBERSHIP CENTER")
+    if not plans:
+        empty_facts = facts + [elite_stat("الباقات المنشورة", "لا توجد باقات مفعّلة", "◇")]
+        empty_lines = [
+            "لم تنشر الإدارة أي عضوية فعلية حتى الآن.",
+            "لن نعرض باقات تجريبية أو أسعاراً افتراضية؛ ستظهر العضويات هنا بعد إعدادها واعتمادها من الإدارة.",
+            "يمكنك متابعة الدورات المتاحة حالياً من قسم الدورات التعليمية."
+        ]
+        card=elite_card("مركز العضويات", "لا توجد عضويات متاحة للطلب حالياً", empty_facts, empty_lines,
+                        "LAMHAH ELITE  •  MEMBERSHIP CENTER")
+    else:
+        card=elite_card("مركز العضويات", "استعرض تفاصيل الباقات الفعلية واختر ما يناسب مسارك", facts, lines,
+                        "LAMHAH ELITE  •  MEMBERSHIP CENTER")
     await update.message.reply_text(card,reply_markup=InlineKeyboardMarkup(kb) if kb else None)
 
 
@@ -3983,7 +4081,7 @@ async def langsw_cb(update: Update, context: ContextTypes.DEFAULT_TYPE):
     new_lang = "en" if (s["lang"] or "ar") == "ar" else "ar"
     q("UPDATE students SET lang=? WHERE id=?", (new_lang, s["id"]))
     msg = "🌐 تم التبديل إلى العربية." if new_lang == "ar" else "🌐 Switched to English."
-    await qry.message.reply_text(msg, reply_markup=student_kb(new_lang, role_of(qry.from_user.id)))
+    await qry.message.reply_text(msg, reply_markup=_menu_keyboard_for(qry.from_user.id, get_student(qry.from_user.id)))
 
 
 async def applyins_cb(update: Update, context: ContextTypes.DEFAULT_TYPE):
@@ -4713,7 +4811,7 @@ async def ai_chat_step(update: Update, context: ContextTypes.DEFAULT_TYPE):
     text = (update.message.text or "").strip()
     if text in CANCEL_WORDS or text in {"إنهاء", "انهاء", "خروج"}:
         await update.message.reply_text("إلى اللقاء! أنا هنا عندما تحتاجني 🤖",
-                                        reply_markup=student_kb("ar", role_of(update.effective_user.id)))
+                                        reply_markup=_menu_keyboard_for(update.effective_user.id, get_student(update.effective_user.id)))
         return ConversationHandler.END
     await update.message.chat.send_action("typing")
     answer = await asyncio.to_thread(ai_answer, text)
@@ -4859,12 +4957,13 @@ async def ins_panel(update: Update, context: ContextTypes.DEFAULT_TYPE):
              elite_stat("بانتظار الاعتماد", n_pending, "◷"),
              elite_stat("المتعلمون", n_learners, "♙"),
              elite_stat("إجمالي الدروس", n_lessons, "✧")]
-    await update.message.reply_text(
+    await send_branded_panel(
+        update.message,
         elite_card("مركز قيادة المدرب", s["full_name"] if s else "مرحباً بك في مساحة المدربين",
-                   facts, ["✦ من هنا تدير برامجك التعليمية ومحتواك وطلابك.",
-                           "✦ تابع التقييمات والجلسات والمستحقات من الأدوات أدناه."],
+                   facts, ["من هنا تدير برامجك التعليمية ومحتواك وطلابك.",
+                           "تابع التقييمات والجلسات والمستحقات من الأدوات أدناه."],
                    "نصنع المعرفة معاً — LAMHAH ELITE"),
-        reply_markup=INSTRUCTOR_KB)
+        INSTRUCTOR_KB)
 
 
 async def ins_courses(update: Update, context: ContextTypes.DEFAULT_TYPE):
@@ -6544,12 +6643,13 @@ async def admin_panel_msg(update, context):
              elite_stat("برامج منشورة", live, "◈"),
              elite_stat("مدفوعات تنتظر المراجعة", pend, "◇"),
              elite_stat("دورات تنتظر الاعتماد", pc, "◷")]
-    await update.message.reply_text(
+    await send_branded_panel(
+        update.message,
         elite_card("مركز القيادة والإدارة", "مرحباً بك في منظومة التحكم المركزية",
-                   facts, ["✦ راقب الأداء، راجع الطلبات، وأدر التجربة التعليمية من مكان واحد.",
-                           "✦ جميع أدوات الإدارة مرتبة في لوحة التحكم أدناه."],
+                   facts, ["راقب الأداء وراجع الطلبات وأدر التجربة التعليمية من مكان واحد.",
+                           "اختر مساحة العمل من لوحة الإدارة أدناه."],
                    "التميز يبدأ من الإدارة — LAMHAH ELITE"),
-        reply_markup=ADMIN_KB)
+        ADMIN_KB)
 
 
 async def admin_panel(update: Update, context: ContextTypes.DEFAULT_TYPE):
@@ -8197,9 +8297,34 @@ async def planc_cb(update: Update, context: ContextTypes.DEFAULT_TYPE):
     p = q("SELECT enabled, name FROM sub_plans WHERE id=?", (pid,), "one")
     if not p:
         return
-    q("UPDATE sub_plans SET enabled=? WHERE id=?", (0 if p["enabled"] else 1, pid))
-    await qry.message.reply_text(
-        f"✅ «{p['name']}»: {'تم التفعيل' if not p['enabled'] else 'تم التعطيل'}.")
+    if not p["enabled"]:
+        plan = q("SELECT * FROM sub_plans WHERE id=?", (pid,), "one")
+        generic_names = {"العضوية الأساسية", "العضوية الاحترافية", "عضوية VIP", "عضوية جديدة"}
+        desc = (plan["description"] or "").strip()
+        included = q("SELECT COUNT(*) AS c FROM courses WHERE sub_tier>0 AND sub_tier<=? AND is_published=1 AND approval='approved'",
+                     (plan["tier"],), "one")["c"]
+        problems = []
+        if (plan["name"] or "").strip() in generic_names:
+            problems.append("غيّر الاسم الافتراضي")
+        if len(desc) < 25 or "أضف وصف" in desc:
+            problems.append("أضف وصفاً ومميزات حقيقية (25 حرفاً على الأقل)")
+        if int(plan["duration_days"] or 0) < 1:
+            problems.append("حدد مدة صحيحة")
+        if int(plan["tier"] or 0) not in (1, 2, 3):
+            problems.append("حدد فئة صحيحة")
+        if included < 1:
+            problems.append("اربط دورة منشورة واحدة على الأقل بفئة هذه العضوية أو فئة أدنى")
+        if problems:
+            await swap(qry, elite_card("العضوية غير جاهزة للنشر", "أكمل إعداد الباقة قبل إتاحتها للطلاب", [],
+                ["• " + item for item in problems], "LAMHAH ADMIN • PLAN VALIDATION"),
+                InlineKeyboardMarkup([[InlineKeyboardButton("✏️ تعديل العضوية", callback_data=f"planview:{pid}")],
+                                      [InlineKeyboardButton("↩️ إدارة العضويات", callback_data="subsadmin")]]))
+            return
+        q("UPDATE sub_plans SET enabled=1 WHERE id=?", (pid,))
+        await qry.message.reply_text(f"✅ تم نشر «{plan['name']}» بعد التحقق من بياناتها وربطها بالدورات.")
+    else:
+        q("UPDATE sub_plans SET enabled=0 WHERE id=?", (pid,))
+        await qry.message.reply_text(f"⏸ تم إيقاف «{p['name']}». لم تتأثر اشتراكات الطلاب السابقة.")
 
 
 async def subsu_cb(update: Update, context: ContextTypes.DEFAULT_TYPE):
@@ -8413,13 +8538,9 @@ async def admin_certs(update: Update, context: ContextTypes.DEFAULT_TYPE):
         await update.message.reply_text("⛔ ليس لديك صلاحية.")
         return
     n = q("SELECT COUNT(*) AS c FROM certificates", fetch="one")["c"]
+    n_active = q("SELECT COUNT(*) AS c FROM certificates WHERE COALESCE(status,'active')='active'", fetch="one")["c"]
+    n_suspended = q("SELECT COUNT(*) AS c FROM certificates WHERE status='suspended'", fetch="one")["c"]
     n_rev = q("SELECT COUNT(*) AS c FROM certificates WHERE status='revoked'", fetch="one")["c"]
-    rows = q("SELECT * FROM certificates ORDER BY id DESC LIMIT 10", fetch="all")
-    lines = [f"🏆 الشهادات ({n} إجمالاً | ملغاة: {n_rev}):", ""]
-    for r in rows:
-        flag = " ⛔ملغاة" if r["status"] == "revoked" else ""
-        kind = " (حضور)" if r["kind"] == "attendance" else ""
-        lines.append(f"• {r['code']} — {r['student_name']} — {r['course_title']}{kind}{flag}")
     pending_v12 = q("SELECT COUNT(*) AS c FROM certificate_requests WHERE status='pending'", fetch="one")["c"]
     kb = [[InlineKeyboardButton("➕ إصدار شهادة يدوياً", callback_data="certm"),
            InlineKeyboardButton("🔍 تحقق من شهادة", callback_data="certv")],
@@ -8427,8 +8548,11 @@ async def admin_certs(update: Update, context: ContextTypes.DEFAULT_TYPE):
           [InlineKeyboardButton(
               "⚡ الاعتماد التلقائي للشهادات: " + ("مفعّل" if get_setting("v12_auto_approve_certificates", "0") == "1" else "متوقف"),
               callback_data="v12certautotoggle")],
-          [InlineKeyboardButton("🛠 إدارة شهادة (إلغاء/إعادة إصدار)", callback_data="certmg")]]
-    dashboard_text = "\n".join(lines) if n else "لا توجد شهادات صادرة بعد.\nيمكنك مراجعة الطلبات المعلقة أدناه."
+          [InlineKeyboardButton("📚 جميع الشهادات وإدارتها", callback_data="certadmin:0:all")],
+          [InlineKeyboardButton("🛠 البحث برقم الشهادة", callback_data="certmg")]]
+    dashboard_text = (f"🏆 مركز إدارة الشهادات\nإجمالي الشهادات: {n}\n"
+                      f"سارية: {n_active} · موقوفة: {n_suspended} · ملغاة: {n_rev}\n"
+                      f"طلبات الإصدار المعلقة: {pending_v12}\n\nاختر الإجراء المطلوب من الأسفل.")
     await update.message.reply_text(dashboard_text, reply_markup=InlineKeyboardMarkup(kb))
 
 
@@ -8488,7 +8612,7 @@ async def ps_certm(update, context, payload):
                 await context.bot.send_document(uid, pdf_file,
                                                 caption=f"🏆 شهادتك في «{cert['course_title']}»\n🔑 {cert['code']}",
                                                 filename=f"LAMHAH_Certificate_{cert['code']}.pdf",
-                                                protect_content=True)
+                                                protect_content=False)
         else:
             await notify(context.bot, uid,
                          f"🏆 منحتك الإدارة شهادة في «{cert['course_title']}»\n🔑 {cert['code']}")
@@ -9196,9 +9320,7 @@ def coupon_validate(code, base_amount=None):
 
 
 def build_cert_pdf_for(cert_row, bot_user):
-    path = cert_row["pdf_path"]
-    if _valid_certificate_pdf(path):
-        return path
+    # لا نعيد استخدام PDF مخزّن من قالب سابق؛ نولّد النسخة الحالية دائماً.
     path = build_certificate_pdf(cert_row["student_name"], cert_row["course_title"],
                                  cert_row["code"], cert_row["grade"], bot_user,
                                  kind=cert_row["kind"] or "completion")
@@ -10449,6 +10571,148 @@ async def ps_v12cert_reject(update, context, request_id):
                      f"تم رفض طلب شهادة دورة «{req['course_title_snapshot']}».\nالسبب: {reason}\nيمكنك التواصل مع الإدارة للاستفسار.")
 
 
+async def certadmin_list_cb(update: Update, context: ContextTypes.DEFAULT_TYPE):
+    """قائمة إدارية موحدة لجميع الشهادات مع ترشيح وحركة صفحات."""
+    qry = update.callback_query
+    await qry.answer()
+    if not (is_admin(qry.from_user.id) or can(qry.from_user.id, "certs")):
+        await qry.answer("ليس لديك صلاحية إدارة الشهادات", show_alert=True)
+        return
+    try:
+        _, raw_page, status = qry.data.split(":", 2)
+        page = max(0, int(raw_page))
+    except Exception:
+        page, status = 0, "all"
+    if status not in ("all", "active", "suspended", "revoked", "replaced"):
+        status = "all"
+    where = "" if status == "all" else "WHERE COALESCE(status,'active')=?"
+    params = () if status == "all" else (status,)
+    total = q(f"SELECT COUNT(*) AS c FROM certificates {where}", params, "one")["c"]
+    page_size = 8
+    rows = q(f"SELECT * FROM certificates {where} ORDER BY id DESC LIMIT ? OFFSET ?",
+             (*params, page_size, page * page_size), "all")
+    labels = {"all":"الكل", "active":"السارية", "suspended":"الموقوفة", "revoked":"الملغاة", "replaced":"المستبدلة"}
+    lines = [f"📚 سجل الشهادات — {labels[status]}", f"الإجمالي: {total} | الصفحة: {page+1}", "━━━━━━━━━━━━━━━━━━"]
+    kb = []
+    for row in rows:
+        st = {"active":"سارية ✅", "suspended":"موقوفة ⏸", "revoked":"ملغاة ⛔", "replaced":"مستبدلة ♻️"}.get(row["status"] or "active", row["status"])
+        lines.append(f"🏅 {row['code']} · {st}\n👤 {row['student_name'] or '—'} · {row['course_title'] or '—'}")
+        kb.append([InlineKeyboardButton(f"إدارة {row['code']}", callback_data=f"certdetail:{row['id']}")])
+    kb.append([InlineKeyboardButton(labels[k], callback_data=f"certadmin:0:{k}") for k in ("all","active","suspended","revoked","replaced")])
+    nav=[]
+    if page > 0: nav.append(InlineKeyboardButton("⬅️ السابق", callback_data=f"certadmin:{page-1}:{status}"))
+    if (page+1)*page_size < total: nav.append(InlineKeyboardButton("التالي ➡️", callback_data=f"certadmin:{page+1}:{status}"))
+    if nav: kb.append(nav)
+    kb.append([InlineKeyboardButton("↩️ لوحة الشهادات", callback_data="certadminhome")])
+    await swap(qry, "\n\n".join(lines) if rows else f"لا توجد شهادات ضمن تصنيف {labels[status]}.", InlineKeyboardMarkup(kb))
+
+
+async def certadmin_home_cb(update: Update, context: ContextTypes.DEFAULT_TYPE):
+    qry=update.callback_query; await qry.answer()
+    if not (is_admin(qry.from_user.id) or can(qry.from_user.id, "certs")):
+        await qry.answer("للإدارة فقط", show_alert=True); return
+    await admin_certs_from_callback(qry, context)
+
+
+async def admin_certs_from_callback(qry, context):
+    counts = {k: q("SELECT COUNT(*) AS c FROM certificates WHERE COALESCE(status,'active')=?", (k,), "one")["c"] for k in ("active","suspended","revoked","replaced")}
+    total = q("SELECT COUNT(*) AS c FROM certificates", fetch="one")["c"]
+    pending = q("SELECT COUNT(*) AS c FROM certificate_requests WHERE status='pending'", fetch="one")["c"]
+    text = (f"🏆 مركز الشهادات\nإجمالي السجلات: {total}\n"
+            f"سارية: {counts['active']} · موقوفة: {counts['suspended']}\n"
+            f"ملغاة: {counts['revoked']} · مستبدلة: {counts['replaced']}\nطلبات معلقة: {pending}")
+    kb = InlineKeyboardMarkup([[InlineKeyboardButton("📚 استعراض جميع الشهادات", callback_data="certadmin:0:all")],
+                               [InlineKeyboardButton("🎓 الطلبات المعلقة", callback_data="v12certlist")]])
+    await swap(qry, text, kb)
+
+
+async def certdetail_cb(update: Update, context: ContextTypes.DEFAULT_TYPE):
+    qry=update.callback_query; await qry.answer()
+    if not (is_admin(qry.from_user.id) or can(qry.from_user.id, "certs")):
+        await qry.answer("للإدارة فقط", show_alert=True); return
+    try: cid=int(qry.data.split(":",1)[1])
+    except Exception: return
+    row=q("SELECT * FROM certificates WHERE id=?", (cid,), "one")
+    if not row: await qry.answer("الشهادة غير موجودة", show_alert=True); return
+    status=row["status"] or "active"
+    state={"active":"سارية ✅", "suspended":"موقوفة ⏸", "revoked":"ملغاة ⛔", "replaced":"مستبدلة ♻️"}.get(status,status)
+    lines=[f"🏅 الشهادة {row['code']}", f"الحالة: {state}", f"الطالب: {row['student_name']}", f"الدورة: {row['course_title']}", f"تاريخ الإصدار: {row['created_at']}"]
+    if row["revoke_reason"]: lines.append(f"السبب: {row['revoke_reason']}")
+    kb=[]
+    if status == "active":
+        kb += [[InlineKeyboardButton("⏸ إيقاف مؤقت", callback_data=f"certstatus:{cid}:suspended")],
+               [InlineKeyboardButton("⛔ إلغاء نهائي", callback_data=f"certstatus:{cid}:revoked")]]
+    elif status == "suspended":
+        kb.append([InlineKeyboardButton("▶️ إعادة تفعيل", callback_data=f"certstatus:{cid}:active"), InlineKeyboardButton("⛔ إلغاء نهائي", callback_data=f"certstatus:{cid}:revoked")])
+    if status in ("revoked", "replaced") and is_admin(qry.from_user.id):
+        kb.append([InlineKeyboardButton("♻️ إصدار بديل برقم جديد", callback_data=f"certreissue:{cid}")])
+    if status == "active":
+        kb.append([InlineKeyboardButton("📤 إرسال PDF للطالب", callback_data=f"certsend:{cid}"), InlineKeyboardButton("🔄 إعادة تصدير PDF", callback_data=f"certexport:{cid}")])
+    kb.append([InlineKeyboardButton("↩️ العودة للسجل", callback_data="certadmin:0:all")])
+    await swap(qry, "\n".join(lines), InlineKeyboardMarkup(kb))
+
+
+async def certstatus_cb(update: Update, context: ContextTypes.DEFAULT_TYPE):
+    qry=update.callback_query; await qry.answer()
+    actor=qry.from_user.id
+    if not (is_admin(actor) or can(actor,"certs")):
+        await qry.answer("للإدارة فقط",show_alert=True); return
+    try: _, raw_id, new_status = qry.data.split(":",2); cid=int(raw_id)
+    except Exception: return
+    if new_status not in ("active","suspended","revoked"): return
+    row=q("SELECT * FROM certificates WHERE id=?",(cid,),"one")
+    if not row: await qry.answer("الشهادة غير موجودة",show_alert=True); return
+    old=row["status"] or "active"
+    if old == "replaced": await qry.answer("لا يمكن تعديل شهادة مستبدلة",show_alert=True); return
+    reason=""
+    if new_status == "revoked":
+        reason="أُلغيت من لوحة الإدارة"
+        q("UPDATE certificates SET status='revoked', revoked_at=?, revoked_by=?, revoke_reason=? WHERE id=?",(now(),actor,reason,cid))
+    else:
+        q("UPDATE certificates SET status=? WHERE id=?",(new_status,cid))
+    _v12_audit(actor, f"certificate_{new_status}", "certificate", cid)
+    student=get_student(row["telegram_id"])
+    if student:
+        note={"active":"أعادت الإدارة تفعيل شهادتك.","suspended":"أوقفت الإدارة شهادتك مؤقتاً.","revoked":"ألغت الإدارة شهادتك."}[new_status]
+        await notify(context.bot, row["telegram_id"], f"تحديث حالة الشهادة {row['code']}: {note}")
+    await certdetail_cb_refresh(qry, context, cid, "تم تحديث حالة الشهادة بنجاح.")
+
+
+async def certdetail_cb_refresh(qry, context, cid, notice=""):
+    row=q("SELECT * FROM certificates WHERE id=?",(cid,),"one")
+    if not row: return
+    status=row["status"] or "active"
+    state={"active":"سارية ✅", "suspended":"موقوفة ⏸", "revoked":"ملغاة ⛔", "replaced":"مستبدلة ♻️"}.get(status,status)
+    kb=[]
+    if status=="active": kb += [[InlineKeyboardButton("⏸ إيقاف مؤقت",callback_data=f"certstatus:{cid}:suspended")],[InlineKeyboardButton("⛔ إلغاء نهائي",callback_data=f"certstatus:{cid}:revoked")]]
+    elif status=="suspended": kb.append([InlineKeyboardButton("▶️ إعادة تفعيل",callback_data=f"certstatus:{cid}:active"),InlineKeyboardButton("⛔ إلغاء نهائي",callback_data=f"certstatus:{cid}:revoked")])
+    if status in ("revoked","replaced") and is_admin(qry.from_user.id): kb.append([InlineKeyboardButton("♻️ إصدار بديل برقم جديد",callback_data=f"certreissue:{cid}")])
+    if status == "active": kb.append([InlineKeyboardButton("📤 إرسال PDF",callback_data=f"certsend:{cid}"),InlineKeyboardButton("🔄 إعادة تصدير PDF",callback_data=f"certexport:{cid}")])
+    kb.append([InlineKeyboardButton("↩️ سجل الشهادات",callback_data="certadmin:0:all")])
+    await swap(qry, f"{notice}\n🏅 {row['code']}\nالحالة: {state}\nالطالب: {row['student_name']}\nالدورة: {row['course_title']}", InlineKeyboardMarkup(kb))
+
+
+async def certexport_cb(update: Update, context: ContextTypes.DEFAULT_TYPE):
+    qry=update.callback_query; await qry.answer()
+    if not (is_admin(qry.from_user.id) or can(qry.from_user.id,"certs")):
+        await qry.answer("للإدارة فقط",show_alert=True); return
+    try: cid=int(qry.data.split(":",1)[1])
+    except Exception: return
+    row=q("SELECT * FROM certificates WHERE id=?",(cid,),"one")
+    if not row or (row["status"] or "active") != "active":
+        await qry.answer("لا يمكن تصدير شهادة موقوفة أو ملغاة أو مستبدلة",show_alert=True); return
+    # فرض إعادة بناء الملف بدلاً من إعادة استخدام PDF مخزن سابقاً.
+    path=build_certificate_pdf(row["student_name"],row["course_title"],row["code"],row["grade"],bot_username(context),kind=row["kind"] or "completion")
+    if not _valid_certificate_pdf(path):
+        await qry.message.reply_text("تعذر إعادة إنشاء PDF. تحقق من الخط ومكتبات reportlab."); return
+    q("UPDATE certificates SET pdf_path=? WHERE id=?",(path,cid))
+    with open(path,"rb") as fh:
+        await context.bot.send_document(row["telegram_id"],fh,filename=f"LAMHAH_Certificate_{row['code']}.pdf",caption=f"🏆 النسخة المعاد تصديرها من شهادتك\n{row['code']}",protect_content=False)
+    with open(path,"rb") as fh:
+        await context.bot.send_document(qry.from_user.id,fh,filename=f"LAMHAH_Certificate_{row['code']}.pdf",caption=f"نسخة إدارية · {row['code']}",protect_content=False)
+    await qry.message.reply_text("✅ أُعيد إنشاء ملف PDF وإرساله للطالب ونسخة للإدارة، والتنزيل متاح.")
+
+
 async def certmg_cb(update: Update, context: ContextTypes.DEFAULT_TYPE):
     qry = update.callback_query
     await qry.answer()
@@ -10476,7 +10740,7 @@ async def ps_cert_code(update, context, _payload):
         await update.message.reply_text("❌ لا توجد شهادة بهذا الرقم.")
         return
     status = row["status"] or "active"
-    st_txt = {"active": "سارية ✅", "revoked": "ملغاة ⛔", "replaced": "مستبدلة ♻️"}.get(status, status)
+    st_txt = {"active": "سارية ✅", "suspended": "موقوفة مؤقتاً ⏸", "revoked": "ملغاة ⛔", "replaced": "مستبدلة ♻️"}.get(status, status)
     text = (f"🏆 الشهادة {row['code']}\n"
             f"👤 {row['student_name']} — 🎓 {row['course_title']}\n"
             f"🏷 النوع: {'حضور' if row['kind'] == 'attendance' else 'إتمام'} | الحالة: {st_txt}\n"
@@ -10543,7 +10807,7 @@ async def certreissue_cb(update: Update, context: ContextTypes.DEFAULT_TYPE):
         if path and os.path.exists(path):
             await context.bot.send_document(old["telegram_id"], open(path, "rb"),
                                             caption=f"♻️ شهادتك الجديدة في «{old['course_title']}»\n🔑 {code}",
-                                            filename=f"certificate_{code}.pdf", protect_content=True)
+                                            filename=f"certificate_{code}.pdf", protect_content=False)
     except Exception as exc:
         log.warning("تعذر إرسال الشهادة المعاد إصدارها: %s", exc)
 
@@ -10563,7 +10827,7 @@ async def certsend_cb(update: Update, context: ContextTypes.DEFAULT_TYPE):
     try:
         if path and os.path.exists(path):
             await context.bot.send_document(row["telegram_id"], open(path, "rb"),
-                                            caption=f"🏆 شهادتك في «{row['course_title']}»\n🔑 {row['code']}", protect_content=True)
+                                            caption=f"🏆 شهادتك في «{row['course_title']}»\n🔑 {row['code']}", protect_content=False)
             await qry.message.reply_text("📤 أُرسلت الشهادة للطالب.")
         else:
             await qry.message.reply_text("تعذر توليد PDF (تأكد من مكتبات الشهادات والخط).")
@@ -11345,7 +11609,18 @@ def _menu_keyboard_for(uid, s):
         return ADMIN_KB_EN if lang == "en" else ADMIN_KB
     if r == "instructor":
         return INSTRUCTOR_KB_EN if lang == "en" else INSTRUCTOR_KB
-    return student_kb(lang, "student")
+    if r == "supervisor":
+        rows = []
+        for label, (_title, permission, _buttons) in ADMIN_SECTION_BUTTONS.items():
+            allowed = any(can(uid, key) for key in permission) if isinstance(permission, tuple) else can(uid, permission)
+            if allowed:
+                rows.append([label])
+        if not rows:
+            rows = [["☎️ التواصل مع الإدارة"]]
+        return ReplyKeyboardMarkup(rows, resize_keyboard=True)
+    if r == "student":
+        return student_kb(lang, "student")
+    return REGISTER_KB
 
 
 async def menu_handler(update: Update, context: ContextTypes.DEFAULT_TYPE):
@@ -11411,8 +11686,11 @@ async def menu_handler(update: Update, context: ContextTypes.DEFAULT_TYPE):
                 [elite_stat("الدورة", course_by_id(cid)["title"][:40] if course_by_id(cid) else "غير متاحة", "📚")],
                 [guidance.get(field, "أعد المحاولة."), "لم يتم حفظ أي تغيير بعد."], "LAMHAH ELITE  •  VALIDATION"))
         return
-    if text == "🔙 لوحة الإدارة" and (is_admin(uid) or role_of(uid) == "supervisor"):
+    if text == "🔙 لوحة الإدارة" and is_admin(uid):
         await admin_panel_msg(update, context)
+        return
+    if text == "🔙 لوحة الإدارة" and role_of(uid) == "supervisor":
+        await msg.reply_text("🛡 مساحة المشرف", reply_markup=_menu_keyboard_for(uid, s))
         return
     if text == "🏁 إنهاء إضافة الدروس" and (is_admin(uid) or can_teach(uid)):
         await msg.reply_text("تم إنهاء إضافة الدروس. يمكنك متابعة إدارة الأكاديمية من القائمة.",
@@ -11486,8 +11764,19 @@ async def menu_handler(update: Update, context: ContextTypes.DEFAULT_TYPE):
         await msg.reply_text("واجهة الطالب 👇",
                              reply_markup=student_kb((s["lang"] if s else "ar") or "ar", r))
         return
-    # 7) أزرار الطالب (متاحة لكل الأدوار)
-    if s:
+    # 7) أزرار الطالب حصرية لحساب الطالب؛ لا تُعرض ولا تُنفذ للأدوار المحولة.
+    if r == "supervisor":
+        if text in ADMIN_SECTION_BUTTONS:
+            await admin_section_menu(update, context)
+            return
+        await msg.reply_text("🛡 هذا حساب مشرف. استخدم الأقسام المتاحة في قائمتك فقط.",
+                             reply_markup=_menu_keyboard_for(uid, s))
+        return
+    if r == "instructor":
+        await msg.reply_text("🧑‍🏫 هذا حساب مدرب. استخدم أدوات لوحة المدرب فقط.",
+                             reply_markup=INSTRUCTOR_KB)
+        return
+    if r == "student" and s:
         key = TEXT_TO_BTN.get(text)
         if key:
             fn = STUDENT_ACTIONS.get(key)
@@ -12107,6 +12396,8 @@ ROUTES = [
     ("coupon:", coupon_start_cb), ("coupons", coupons_cb), ("cpnew", coupon_new_cb),
     ("cptog:", coupon_toggle_cb), ("cpdel:", coupon_del_cb),
     ("refundlist", refunds_cb), ("refstart:", refund_start_cb), ("refok:", refund_ok_cb), ("refno:", refund_no_cb),
+    ("certadminhome", certadmin_home_cb), ("certadmin:", certadmin_list_cb),
+    ("certdetail:", certdetail_cb), ("certstatus:", certstatus_cb), ("certexport:", certexport_cb),
     ("certmg", certmg_cb), ("certfind", certfind_cb), ("certrev:", certrev_cb),
     ("v12certlist", v12_certificate_requests_cb), ("v12cert:", v12_certificate_review_cb),
     ("v12certautotoggle", v12_certificate_auto_toggle_cb),
@@ -12204,6 +12495,12 @@ async def cb_router(update: Update, context: ContextTypes.DEFAULT_TYPE):
             await qry.answer("تباطؤ قليلاً 🙏 حاول بعد ثوانٍ", show_alert=False)
         except Exception:
             pass
+        return
+    # أزرار قديمة من لوحة الطالب لا تظل صالحة بعد تحويل الحساب إلى دور موظف.
+    student_only_prefixes = ("certlist", "certdl:", "certreq:", "crs:", "mods:", "modl:",
+                             "les:", "lesdone:", "fav:", "revs:", "rev:", "enr:")
+    if data.startswith(student_only_prefixes) and role_of(qry.from_user.id) != "student":
+        await qry.answer("هذا الإجراء متاح لحساب الطالب فقط. افتح لوحة دورك الحالي.", show_alert=True)
         return
     if data.startswith("ops:"):
         await ops_callback(update, context)
@@ -12379,7 +12676,39 @@ def register_handlers(app: Application, persist=False):
     log.info("سُجلت معالجات V5: %d محادثة + أوامر + وسائط + أزرار + قائمة", 7)
 
 
+def _validate_persistent_runtime_storage():
+    """Fail closed in hosted production rather than silently creating a blank SQLite DB."""
+    if os.getenv("LAMHAH_REQUIRE_PERSISTENT_DB", "1").strip() != "1":
+        os.makedirs(os.path.dirname(DB) or ".", exist_ok=True)
+        return
+    if not _CONFIGURED_DB:
+        raise RuntimeError("LAMHAH_DB غير مضبوط. اربط قاعدة SQLite بمجلد تخزين دائم في إعدادات الاستضافة.")
+    if not os.path.isabs(DB):
+        raise RuntimeError("LAMHAH_DB يجب أن يكون مساراً مطلقاً داخل وحدة التخزين الدائمة.")
+    app_root = os.path.realpath(APP_ROOT)
+    db_real = os.path.realpath(DB)
+    if db_real == app_root or db_real.startswith(app_root + os.sep):
+        raise RuntimeError("مسار قاعدة البيانات داخل مجلد ملفات النشر؛ هذا المسار قد يُستبدل عند كل Deploy. استخدم مسار Volume دائم خارج المشروع.")
+    parent = os.path.dirname(DB)
+    os.makedirs(parent, exist_ok=True)
+    if not os.path.isfile(DB) or os.path.getsize(DB) == 0:
+        if os.getenv("LAMHAH_ALLOW_EMPTY_DB", "0").strip() != "1":
+            raise RuntimeError("قاعدة البيانات الدائمة غير موجودة أو فارغة. أوقفنا التشغيل منعاً لإنشاء أكاديمية فارغة وفقدان البيانات الظاهرة للطلاب.")
+    else:
+        con = sqlite3.connect(f"file:{DB}?mode=ro", uri=True, timeout=20)
+        try:
+            integrity = con.execute("PRAGMA integrity_check").fetchone()[0]
+            tables = {r[0] for r in con.execute("SELECT name FROM sqlite_master WHERE type='table'")}
+            required = {"students", "courses", "enrollments", "certificates", "academy_settings"}
+            missing = required - tables
+            if integrity != "ok" or missing:
+                raise RuntimeError(f"قاعدة البيانات الدائمة غير سليمة: integrity={integrity}; missing={sorted(missing)}")
+        finally:
+            con.close()
+
+
 def main():
+    _validate_persistent_runtime_storage()
     if not TOKEN:
         raise RuntimeError("BOT_TOKEN غير مضبوط. أدخل الرمز في متغير البيئة أولاً:\n"
                            "export BOT_TOKEN=\"رقم التوكن\" ثم python lamhah_academy_v5_master.py")

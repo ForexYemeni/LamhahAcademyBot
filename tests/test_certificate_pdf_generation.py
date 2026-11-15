@@ -31,13 +31,14 @@ class CertificatePdfGenerationTests(unittest.TestCase):
             "logging": logging,
             "log": logging.getLogger("lamhah.pdf.test"),
             "CERT_DIR": cls.temp_dir,
+            "BRAND_LOGO_PATH": os.path.join(os.path.dirname(os.path.dirname(__file__)), "assets", "lamhah_official_logo.jpg"),
             "DEFAULT_BOT_NAME": "أكاديمية لمحة",
             "get_setting": lambda key, default="": default,
             "fmt_amt": lambda value: str(value),
             "today": lambda: "2026-11-15",
         }
         exec(compile(ast.Module(body=nodes, type_ignores=[]), SOURCE, "exec"), namespace)
-        cls.builder = namespace["build_certificate_pdf"]
+        cls.builder = staticmethod(namespace["build_certificate_pdf"])
         cls.validator = staticmethod(namespace["_valid_certificate_pdf"])
 
     def test_generates_real_pdf_for_arabic_certificate(self):
