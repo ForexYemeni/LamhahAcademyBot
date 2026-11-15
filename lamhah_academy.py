@@ -54,7 +54,7 @@ from telegram.ext import (Defaults, Application, CommandHandler, MessageHandler,
 
 # ---------------------------------------------------------------------
 # إصدار لمحة 13.6 — تجربة التعلم الفاخرة + خزنة النسخ الاحتياطي والاستعادة
-VERSION = "13.8.0"
+VERSION = "13.9.0"
 # الإعدادات العامة (متغيرات البيئة)
 # ---------------------------------------------------------------------
 TOKEN = (os.getenv("BOT_TOKEN") or "").strip().replace("\r", "").replace("\n", "")
@@ -142,24 +142,24 @@ CRYPTO_KEYS = {"usdt_trc20", "usdt_erc20", "usdt_bep20", "usdt_polygon",
 # أزرار قائمة الطالب (عربي/إنجليزي) — أساس تعدد اللغات
 # ---------------------------------------------------------------------
 BTNS = {
-    "courses":    ("📚 الدورات التعليمية", "📚 Courses"),
-    "my_courses": ("🎓 دوراتي", "🎓 My Courses"),
-    "quizzes":    ("📝 الاختبارات", "📝 Exams"),
-    "certs":      ("🏆 شهاداتي", "🏆 Certificates"),
-    "wallet":     ("💼 محفظتي", "💼 Wallet"),
-    "refer":      ("🎁 دعوة صديق", "🎁 Invite a Friend"),
-    "subs":       ("⭐ الاشتراكات", "⭐ Membership"),
-    "library":    ("📚 المكتبة", "📚 Library"),
-    "paths":      ("🛤 المسارات", "🛤 Tracks"),
-    "attend":     ("🗓 الحضور", "🗓 Attendance"),
-    "account":    ("👤 حسابي", "👤 Account"),
-    "support":    ("☎️ الدعم الفني", "☎️ Support"),
-    "chat":       ("💬 محادثة الإدارة", "💬 Chat with Admin"),
-    "register":   ("📝 التسجيل", "📝 Register"),
-    "ai":         ("🤖 مساعد لمحة", "🤖 Lamha AI"),
-    "faq":        ("❓ الأسئلة الشائعة", "❓ FAQ"),
-    "comp":       ("🏁 المسابقات", "🏁 Competitions"),
-    "tops":       ("🏆 المتفوقون", "🏆 Top Students"),
+    "courses":    ("🟪 📚 الدورات التعليمية", "📚 Courses"),
+    "my_courses": ("🟪 🎓 دوراتي", "🎓 My Courses"),
+    "quizzes":    ("🟦 📝 الاختبارات", "📝 Exams"),
+    "certs":      ("🟨 🏆 شهاداتي", "🏆 Certificates"),
+    "wallet":     ("🟩 💼 محفظتي", "💼 Wallet"),
+    "refer":      ("🟩 🎁 دعوة صديق", "🎁 Invite a Friend"),
+    "subs":       ("🟩 ⭐ الاشتراكات", "⭐ Membership"),
+    "library":    ("🟪 📚 المكتبة", "📚 Library"),
+    "paths":      ("🟪 🛤 المسارات", "🛤 Tracks"),
+    "attend":     ("🟦 🗓 الحضور", "🗓 Attendance"),
+    "account":    ("🟫 👤 حسابي", "👤 Account"),
+    "support":    ("🟧 ☎️ الدعم الفني", "☎️ Support"),
+    "chat":       ("🟧 💬 محادثة الإدارة", "💬 Chat with Admin"),
+    "register":   ("🟪 📝 التسجيل", "📝 Register"),
+    "ai":         ("✨ 🤖 مساعد لمحة", "🤖 Lamha AI"),
+    "faq":        ("🟧 ❓ الأسئلة الشائعة", "❓ FAQ"),
+    "comp":       ("🟨 🏁 المسابقات", "🏁 Competitions"),
+    "tops":       ("🟨 🏆 المتفوقون", "🏆 Top Students"),
 }
 ADMIN_HOME = "👑 لوحة الإدارة"
 INSTRUCTOR_HOME = "🧑‍🏫 لوحة المدرب"
@@ -203,17 +203,17 @@ def student_kb(lang="ar", role="student"):
     ]
     return ReplyKeyboardMarkup(rows, resize_keyboard=True)
 
-# عودة زر «📝 التسجيل» للخلفية عند الترحيب بالزوار
+# عودة زر «🟪 📝 التسجيل» للخلفية عند الترحيب بالزوار
 REGISTER_KB = ReplyKeyboardMarkup([[BTNS["register"][0]]], resize_keyboard=True)
 
 ADMIN_KB = ReplyKeyboardMarkup([
-    ["👤 إدارة المستخدمين", "🎓 الأكاديمية والدورات"],
-    ["💰 المالية والمدفوعات", "📣 التواصل والدعم"],
-    ["💬 محادثات الأعضاء"],
-    ["🏆 الشهادات والتقارير", "⚙️ النظام والأمان"],
-    ["🔐 الخزنة السيادية", "📥 تراخيص التنزيل"],
-    ["➕ إضافة دورة", "➕ إضافة درس"],
-    ["📝 الاختبارات", "🖥 تشغيل الأكاديمية"],
+    ["🟦 👤 إدارة المستخدمين", "🟪 🎓 الأكاديمية والدورات"],
+    ["🟩 💰 المالية والمدفوعات", "🟧 📣 التواصل والدعم"],
+    ["🟧 💬 محادثات الأعضاء"],
+    ["🟨 🏆 الشهادات والتقارير", "🟥 ⚙️ النظام والأمان"],
+    ["🟥 🔐 الخزنة السيادية", "🟩 📥 تراخيص التنزيل"],
+    ["🟪 ➕ إضافة دورة", "🟪 ➕ إضافة درس"],
+    ["🟦 📝 الاختبارات", "🟥 🖥 تشغيل الأكاديمية"],
 ], resize_keyboard=True, input_field_placeholder="اختر مساحة الإدارة التي تريد العمل عليها")
 
 ADMIN_KB_EN = ReplyKeyboardMarkup([
@@ -230,12 +230,12 @@ ADMIN_KB_EN = ReplyKeyboardMarkup([
 ], resize_keyboard=True)
 
 INSTRUCTOR_KB = ReplyKeyboardMarkup([
-    ["📚 دوراتي", "➕ دورة جديدة"],
-    ["➕ إضافة درس", "📝 اختباراتي"],
-    ["➕ إنشاء اختبار", "🎥 الفصول المباشرة"],
-    ["➕ فصل مباشر", "🗓 افتتاح حضور"],
-    ["👥 طلابي", "💰 مستحقاتي"],
-    ["💳 بيانات السحب", "⭐ تقييماتي"],
+    ["🟪 📚 دوراتي", "🟪 ➕ دورة جديدة"],
+    ["🟪 ➕ إضافة درس", "🟦 📝 اختباراتي"],
+    ["🟦 ➕ إنشاء اختبار", "🟦 🎥 الفصول المباشرة"],
+    ["🟦 ➕ فصل مباشر", "🟦 🗓 افتتاح حضور"],
+    ["🟦 👥 طلابي", "🟩 💰 مستحقاتي"],
+    ["🟩 💳 بيانات السحب", "🟨 ⭐ تقييماتي"],
 ], resize_keyboard=True)
 
 INSTRUCTOR_KB_EN = ReplyKeyboardMarkup([
@@ -1061,7 +1061,7 @@ def setup_database():
             "instructor_share": "50",
             "bot_name": DEFAULT_BOT_NAME,
             "support_handle": str(ADMIN_ID),
-            "welcome_text": "أهلاً بك مجدداً يا {name} 🎓\nتقدمك محفوظ، واخترت ننتظرك من «📚 الدورات التعليمية».",
+            "welcome_text": "أهلاً بك مجدداً يا {name} 🎓\nتقدمك محفوظ، واخترت ننتظرك من «🟪 📚 الدورات التعليمية».",
             "attendance_cert_min": "70",
             "exam_show_answers": "1",
         }
@@ -1583,80 +1583,12 @@ def elite_stat(label, value, icon="✦"):
     return f"{icon}  {label}  │  {value}"
 
 
-_BANNER_CACHE = {}
-
-def build_luxury_banner(title, subtitle=""):
-    """بانر مصور فاخر نقي: خلفية كحلية متدرجة، إطار ذهبي مزدوج، معينات زوايا،
-    العنوان بخط أميري مع تشكيل عربي سليم. تايوغرافيا نظيفة — بلا لصق أي شعار."""
-    try:
-        from PIL import Image, ImageDraw, ImageFont
-    except Exception:
-        return None
-    key = (str(title or ""), str(subtitle or ""))
-    if key in _BANNER_CACHE and os.path.isfile(_BANNER_CACHE[key]):
-        return _BANNER_CACHE[key]
-    try:
-        W, H = 1200, 630
-        img = Image.new("RGB", (W, H), (10, 13, 26))
-        d = ImageDraw.Draw(img)
-        for y in range(H):
-            t = y / H
-            d.line([(0, y), (W, y)], fill=(int(10 + 14 * t), int(13 + 16 * t), int(26 + 26 * t)))
-        GOLD, GOLD_DIM, CREAM = (212, 175, 55), (158, 132, 64), (243, 238, 222)
-        fp = os.path.join(APP_ROOT, "fonts", "Amiri-Regular.ttf")
-        f_title = ImageFont.truetype(fp, 92)
-        f_sub = ImageFont.truetype(fp, 46)
-        f_brand = ImageFont.truetype(fp, 34)
-
-        def _star(dr, cx, cy, r, fill=GOLD):
-            """نجمة رباعية ذهبية مرسومة يدوياً — لا تعتمد على رموز الخط (صفر tofu)."""
-            k = r * 0.28
-            dr.polygon([(cx, cy - r), (cx + k, cy - k), (cx + r, cy), (cx + k, cy + k),
-                        (cx, cy + r), (cx - k, cy + k), (cx - r, cy), (cx - k, cy - k)], fill=fill)
-
-        # الإطار المزدوج الفاخر + نجمة الزوايا
-        d.rectangle([26, 26, W - 26, H - 26], outline=GOLD, width=4)
-        d.rectangle([42, 42, W - 42, H - 42], outline=GOLD_DIM, width=1)
-        for cx, cy in ((26, 26), (W - 26, 26), (26, H - 26), (W - 26, H - 26)):
-            _star(d, cx, cy, 18)
-        # التركيب المركزي
-        cy_mid = H / 2 - 30
-        if not subtitle:
-            cy_mid += 34
-        _star(d, W / 2, cy_mid - 74, 16, GOLD_DIM)
-        d.text((W / 2, cy_mid + 46), _certificate_arabic(str(title or "")),
-               font=f_title, fill=CREAM, anchor="mm")
-        d.line([(W * 0.37, cy_mid + 132), (W * 0.63, cy_mid + 132)], fill=GOLD, width=3)
-        if subtitle:
-            d.text((W / 2, cy_mid + 192), _certificate_arabic(str(subtitle)),
-                   font=f_sub, fill=GOLD, anchor="mm")
-        brand = "L A M H A H  E L I T E"
-        bw = d.textlength(brand, font=f_brand)
-        d.text((W / 2, H - 84), brand, font=f_brand, fill=GOLD_DIM, anchor="mm")
-        _star(d, W / 2 - bw / 2 - 34, H - 84, 12, GOLD_DIM)
-        _star(d, W / 2 + bw / 2 + 34, H - 84, 12, GOLD_DIM)
-        out_dir = os.path.join(_DATA_ROOT, "banners")
-        os.makedirs(out_dir, exist_ok=True)
-        import hashlib as _h
-        out = os.path.join(out_dir, "banner_" + _h.md5(("|".join(key)).encode()).hexdigest()[:12] + ".png")
-        img.save(out, "PNG")
-        _BANNER_CACHE[key] = out
-        return out
-    except Exception as exc:
-        log.warning("تعذر توليد البانر الفاخر: %s", exc)
-        return None
-
-
-async def send_branded_panel(target, caption, keyboard=None, banner_title=None, banner_subtitle=None):
-    """لوحات البداية: بانر مصور فاخر عند تمرير banner_title، والنص البطاقي يُرسل
-    نصاً نظيفاً بلا أي parse_mode (صفر احتمال لظهور وسوم أو كسر تحليل)."""
+async def send_branded_panel(target, caption, keyboard=None):
+    """لوحات البداية: الشعار الرسمي المرفق من المالك يُرسل كما هو تماماً دون أي
+    تغيير أو إعادة رسم، والنص البطاقي تحته نصاً نظيفاً بلا أي parse_mode."""
     text = str(caption or "")
-    photo = None
-    if banner_title:
-        photo = build_luxury_banner(banner_title, banner_subtitle or "")
-    if not photo and os.path.isfile(BRAND_LOGO_PATH):
-        photo = BRAND_LOGO_PATH
-    if photo and os.path.isfile(photo):
+    photo = BRAND_LOGO_PATH if os.path.isfile(BRAND_LOGO_PATH) else None
+    if photo:
         try:
             if len(text) <= 1000:
                 return await target.reply_photo(photo=photo, caption=text,
@@ -1784,7 +1716,7 @@ def student_course_kb(course, enrolled, student_id=None):
         rows.append([InlineKeyboardButton("📥 طلب ترخيص تنزيل الدورة", callback_data=f"dlreq:{cid}")])
     else:
         rows.append([InlineKeyboardButton("✍️ الالتحاق بالدورة", callback_data=f"enr:{cid}")])
-    rows.append([InlineKeyboardButton("🎥 الفصول المباشرة", callback_data=f"liv:{cid}")])
+    rows.append([InlineKeyboardButton("🟦 🎥 الفصول المباشرة", callback_data=f"liv:{cid}")])
     rows.append([InlineKeyboardButton("⭐ تقييم الدورة", callback_data=f"rev:{cid}"),
                  InlineKeyboardButton("🔄 تحديث", callback_data=f"crs:{cid}")])
     return InlineKeyboardMarkup(rows)
@@ -2279,9 +2211,9 @@ def _offline_answer(question):
             snippet = (l["content"] or "")[:160].replace("\n", " ")
             parts.append(f"• [{l['ctitle']}] {l['title']}: {snippet}…")
     if not (found_c or found_l):
-        parts.append("\nلم أعثر على مطابقة مباشرة. جرّب كلمات أخرى، أو تصفح «📚 الدورات التعليمية» من القائمة.")
+        parts.append("\nلم أعثر على مطابقة مباشرة. جرّب كلمات أخرى، أو تصفح «🟪 📚 الدورات التعليمية» من القائمة.")
     support = get_setting("support_handle", str(ADMIN_ID))
-    parts.append(f"\nلمزيد من المساعدة: ☎️ الدعم الفني في القائمة، أو تواصل مع الإدارة: @{support if not support.isdigit() else support}")
+    parts.append(f"\nلمزيد من المساعدة: 🟧 ☎️ الدعم الفني في القائمة، أو تواصل مع الإدارة: @{support if not support.isdigit() else support}")
     return "\n".join(parts)
 
 
@@ -2372,8 +2304,7 @@ async def _start_core(update, context, from_conversation=False):
                        [elite_stat("الصلاحيات", "الأقسام المصرح بها فقط", "🛡")],
                        ["تظهر هنا أدوات الإشراف الممنوحة لحسابك فقط."],
                        "LAMHAH ACADEMY"),
-            _menu_keyboard_for(u.id, s),
-            banner_title="مساحة الإشراف", banner_subtitle="أهلاً بك في مساحة المشرف")
+            _menu_keyboard_for(u.id, s))
         return
     if s:
         # رسالة ترحيب ذكية قابلة للتخصيص من إعدادات الأكاديمية
@@ -2382,12 +2313,10 @@ async def _start_core(update, context, from_conversation=False):
     else:
         msg = (f"🎓 أهلاً بك في {name}!\n\n"
                "منصة تعليمية متكاملة: دورات ودروس واختبارات وشهادات معتمدة.\n"
-               "للانضمام اضغط «📝 التسجيل» 👇")
-        await send_branded_panel(update.message, msg, REGISTER_KB,
-                           banner_title=name, banner_subtitle="أنشئ حسابك وابدأ رحلتك")
+               "للانضمام اضغط «🟪 📝 التسجيل» 👇")
+        await send_branded_panel(update.message, msg, REGISTER_KB)
         return
-    await send_branded_panel(update.message, msg, _menu_keyboard_for(u.id, s),
-                           banner_title=name, banner_subtitle="لوحتك التعليمية في مكان واحد")
+    await send_branded_panel(update.message, msg, _menu_keyboard_for(u.id, s))
 
 
 async def cmd_cancel(update: Update, context: ContextTypes.DEFAULT_TYPE):
@@ -2520,7 +2449,7 @@ async def guest_or_banned_reply(update):
         await update.message.reply_text("⛔ حسابك موقوف. تواصل مع الدعم الفني.")
         return True
     if not get_student(u.id):
-        await update.message.reply_text("📝 سجّل أولاً من زر «📝 التسجيل».", reply_markup=REGISTER_KB)
+        await update.message.reply_text("📝 سجّل أولاً من زر «🟪 📝 التسجيل».", reply_markup=REGISTER_KB)
         return True
     return False
 
@@ -2594,8 +2523,8 @@ async def save_country(update: Update, context: ContextTypes.DEFAULT_TYPE):
                          "ستحصل على مكافأة عند شرائه أي دورة مدفوعة!")
     await update.message.reply_text(
         "✅ اكتمل تسجيلك في أكاديمية لمحة!\n\n"
-        "• تصفح «📚 الدورات التعليمية» للبدء\n"
-        "• رابط الإحالة الخاص بك في «🎁 دعوة صديق»",
+        "• تصفح «🟪 📚 الدورات التعليمية» للبدء\n"
+        "• رابط الإحالة الخاص بك في «🟩 🎁 دعوة صديق»",
         reply_markup=_menu_keyboard_for(u.id, row))
     return ConversationHandler.END
 
@@ -2755,13 +2684,13 @@ async def my_courses(update: Update, context: ContextTypes.DEFAULT_TYPE):
     rows = q("""SELECT c.*, e.status AS est FROM enrollments e JOIN courses c ON c.id=e.course_id
              WHERE e.student_id=? AND e.status='active' ORDER BY e.id DESC""", (s["id"],), "all")
     if not rows:
-        await update.message.reply_text("لم تلتحق بأي دورة بعد. افتح «📚 الدورات التعليمية» وابدأ رحلتك 🚀",
+        await update.message.reply_text("لم تلتحق بأي دورة بعد. افتح «🟪 📚 الدورات التعليمية» وابدأ رحلتك 🚀",
                                         reply_markup=student_kb(s["lang"], "student"))
         return
     kb = [[InlineKeyboardButton(
         f"{course_progress(s['id'], c['id'])[2]}% | {c['title'][:30]}",
         callback_data=f"crs:{c['id']}")] for c in rows]
-    await update.message.reply_text("🎓 دوراتي:\nاضغط الدورة لمتابعة الدراسة:",
+    await update.message.reply_text("🟪 🎓 دوراتي:\nاضغط الدورة لمتابعة الدراسة:",
                                     reply_markup=InlineKeyboardMarkup(kb))
 
 # ------------------------- المحتوى: وحدات ودروس -------------------------
@@ -3121,7 +3050,7 @@ async def enroll_cb(update: Update, context: ContextTypes.DEFAULT_TYPE):
         await qry.answer("الدورة مؤرشفة حالياً", show_alert=True)
         return
     if not s:
-        await qry.message.reply_text("📝 سجّل أولاً من زر «📝 التسجيل».")
+        await qry.message.reply_text("📝 سجّل أولاً من زر «🟪 📝 التسجيل».")
         return
     # نافذة التسجيل والمقاعد (ترقية V5.1)
     reg_msg = course_registration_state(course)
@@ -3154,7 +3083,7 @@ async def enroll_cb(update: Update, context: ContextTypes.DEFAULT_TYPE):
     methods = q("SELECT * FROM payment_methods WHERE enabled=1 ORDER BY id", fetch="all")
     if not methods:
         await qry.message.reply_text(
-            "💳 لا توجد وسائل دفع مفعلة حالياً. تواصل مع الإدارة عبر ☎️ الدعم الفني.")
+            "💳 لا توجد وسائل دفع مفعلة حالياً. تواصل مع الإدارة عبر 🟧 ☎️ الدعم الفني.")
         return
     kb = [[InlineKeyboardButton(f"💳 {m['method_name']}", callback_data=f"paym:{m['id']}:{cid}")]
           for m in methods]
@@ -3224,7 +3153,7 @@ async def paym_cb(update: Update, context: ContextTypes.DEFAULT_TYPE):
     if not opts:
         await qry.message.reply_text(
             f"⚠️ لم تُضبط أسعار الصرف لوسيلة «{method['method_name']}» بعد.\n"
-            "تواصل مع الإدارة عبر ☎️ الدعم الفني.")
+            "تواصل مع الإدارة عبر 🟧 ☎️ الدعم الفني.")
         return
     prefix = "paycs" if is_sub else "payc"
     kb = [[InlineKeyboardButton(f"ادفع بـ {currency_display(cur)}",
@@ -3372,7 +3301,7 @@ async def media_handler(update: Update, context: ContextTypes.DEFAULT_TYPE):
             elif msg.audio:
                 ft, fid = "audio", msg.audio.file_id
             else:
-                await msg.reply_text("أرفق ملفاً (مستند/صورة/فيديو/صوت)، وأعد من زر «📚 المكتبة».")
+                await msg.reply_text("أرفق ملفاً (مستند/صورة/فيديو/صوت)، وأعد من زر «🟪 📚 المكتبة».")
                 return
             q("""INSERT INTO library_items(title,description,file_id,file_type,added_by,created_at)
                 VALUES(?,?,?,?,?,?)""", (payload["title"], payload["description"], fid, ft,
@@ -3407,7 +3336,7 @@ async def media_handler(update: Update, context: ContextTypes.DEFAULT_TYPE):
                 pass
             await msg.reply_text(f"📎 أُرفق الملف بالتذكرة #{tid}.")
         else:
-            await msg.reply_text("تم. يمكنك متابعة تذكرتك من «☎️ الدعم الفني».")
+            await msg.reply_text("تم. يمكنك متابعة تذكرتك من «🟧 ☎️ الدعم الفني».")
         return
     # 4) ملف تسليم واجب
     if ud.get("ps:asub_file"):
@@ -3435,7 +3364,7 @@ async def media_handler(update: Update, context: ContextTypes.DEFAULT_TYPE):
     await msg.reply_text(
         "📎 استلمت ملفاً.\n"
         "• لإرسال إثبات دفع: افتح الدورة ← «✍️ الالتحاق» ← اختر وسيلة الدفع، ثم أرسل الإيصال هنا.\n"
-        "• لإرسال ملف للإدارة استخدم تذكرة من «☎️ الدعم الفني».")
+        "• لإرسال ملف للإدارة استخدم تذكرة من «🟧 ☎️ الدعم الفني».")
 
 
 async def _handle_proof(update: Update, context: ContextTypes.DEFAULT_TYPE):
@@ -3680,7 +3609,7 @@ async def ps_v12payout(update, context, payload):
                     (s["id"], payload["provider"], payload["holder"], text[:160], "", "", stamp, stamp))
     context.user_data.pop("ps:v12payout", None)
     _v12_audit(update.effective_user.id, "instructor_payout_method_saved", "instructor", s["id"])
-    await msg.reply_text("✅ تم حفظ وسيلة استلام المستحقات بشكل آمن. يمكنك تحديثها في أي وقت من «💳 بيانات السحب».")
+    await msg.reply_text("✅ تم حفظ وسيلة استلام المستحقات بشكل آمن. يمكنك تحديثها في أي وقت من «🟩 💳 بيانات السحب».")
 
 
 async def v12_withdraw_start_cb(update: Update, context: ContextTypes.DEFAULT_TYPE):
@@ -3692,7 +3621,7 @@ async def v12_withdraw_start_cb(update: Update, context: ContextTypes.DEFAULT_TY
     s = get_student(qry.from_user.id)
     method = q("SELECT * FROM instructor_payout_methods WHERE instructor_id=? AND is_active=1", (s["id"],), "one")
     if not method:
-        await qry.message.reply_text("أضف وسيلة استلام أولاً من زر «💳 بيانات السحب».")
+        await qry.message.reply_text("أضف وسيلة استلام أولاً من زر «🟩 💳 بيانات السحب».")
         return
     available, _, cur = wallet_summary(s["id"])
     minimum = float(get_setting("min_withdraw", "10") or 10)
@@ -3821,7 +3750,7 @@ async def ps_wd(update, context, _payload):
     s = get_student(uid)
     if s and s["role"] == "instructor":
         context.user_data.pop("ps:wd", None)
-        await update.message.reply_text("استخدم طلب سحب مستحقات المدرب من «💰 مستحقاتي».")
+        await update.message.reply_text("استخدم طلب سحب مستحقات المدرب من «🟩 💰 مستحقاتي».")
         return
     raw = (update.message.text or "").strip()
     context.user_data.pop("ps:wd", None)
@@ -3834,7 +3763,7 @@ async def ps_wd(update, context, _payload):
         await update.message.reply_text("تعذر تحديد حسابك."); return
     method = q("SELECT * FROM referral_payout_methods WHERE student_id=? AND is_active=1 ORDER BY id DESC LIMIT 1", (s["id"],), "one")
     if not method:
-        await update.message.reply_text("لا توجد طريقة سحب محفوظة. افتح «💼 محفظتي» وأضف طريقة الاستلام أولاً."); return
+        await update.message.reply_text("لا توجد طريقة سحب محفوظة. افتح «🟩 💼 محفظتي» وأضف طريقة الاستلام أولاً."); return
     avail, _, cur = wallet_summary(s["id"])
     min_w = float(get_setting("min_withdraw", "10"))
     if amount < min_w or amount > avail:
@@ -3948,7 +3877,7 @@ async def academy_chat_start(update: Update, context: ContextTypes.DEFAULT_TYPE)
         thread=q("SELECT * FROM academy_chat_threads WHERE id=?",(tid,),"one")
     context.user_data["ps:academy_chat"]={"thread_id":thread["id"]}
     msgs=q("SELECT * FROM academy_chat_messages WHERE thread_id=? ORDER BY id DESC LIMIT 12",(thread["id"],),"all")
-    lines=[f"💬 محادثة الإدارة · #{thread['id']}","━━━━━━━━━━━━━━━━━━"]
+    lines=[f"🟧 💬 محادثة الإدارة · #{thread['id']}","━━━━━━━━━━━━━━━━━━"]
     for m in reversed(msgs):
         who="أنت" if m["sender_role"]=="user" else "الإدارة"
         lines.append(f"{who} · {m['created_at']}\n{m['body']}")
@@ -3971,7 +3900,7 @@ async def academy_chat_end_confirm_cb(update: Update, context: ContextTypes.DEFA
         return
     kb = InlineKeyboardMarkup([[InlineKeyboardButton("✅ نعم، إنهاء المحادثة", callback_data=f"chatendyes:{tid}")],
                                [InlineKeyboardButton("↩️ العودة للمحادثة", callback_data=f"chatback:{tid}")]])
-    await swap(qry, "💬 محادثة الإدارة\n\nهل تريد إنهاء هذه المحادثة؟ سيظل سجل الرسائل محفوظاً ويمكنك بدء محادثة جديدة لاحقاً.", kb)
+    await swap(qry, "🟧 💬 محادثة الإدارة\n\nهل تريد إنهاء هذه المحادثة؟ سيظل سجل الرسائل محفوظاً ويمكنك بدء محادثة جديدة لاحقاً.", kb)
 
 
 async def academy_chat_end_cb(update: Update, context: ContextTypes.DEFAULT_TYPE):
@@ -4006,7 +3935,7 @@ async def academy_chat_back_cb(update: Update, context: ContextTypes.DEFAULT_TYP
         await qry.answer("المحادثة غير متاحة", show_alert=True)
         return
     context.user_data["ps:academy_chat"] = {"thread_id": tid}
-    await swap(qry, f"💬 محادثة الإدارة · #{tid}\n\nالمحادثة مفتوحة. أرسل رسالتك في رسالة جديدة.",
+    await swap(qry, f"🟧 💬 محادثة الإدارة · #{tid}\n\nالمحادثة مفتوحة. أرسل رسالتك في رسالة جديدة.",
                InlineKeyboardMarkup([[InlineKeyboardButton("🔴 إنهاء المحادثة", callback_data=f"chatend:{tid}")]]))
 
 
@@ -4196,11 +4125,11 @@ async def library_view(update: Update, context: ContextTypes.DEFAULT_TYPE):
         return
     rows = q("SELECT * FROM library_items ORDER BY id DESC LIMIT 30", fetch="all")
     if not rows:
-        await update.message.reply_text("📚 المكتبة فارغة حالياً — قريباً كتب ومراجع قابلة للتحميل.")
+        await update.message.reply_text("🟪 📚 المكتبة فارغة حالياً — قريباً كتب ومراجع قابلة للتحميل.")
         return
     kb = [[InlineKeyboardButton(f"📄 {r['title'][:36]}", callback_data=f"libi:{r['id']}")]
           for r in rows]
-    await update.message.reply_text("📚 المكتبة التعليمية — اختر مادة للتحميل:",
+    await update.message.reply_text("🟪 📚 المكتبة التعليمية — اختر مادة للتحميل:",
                                     reply_markup=InlineKeyboardMarkup(kb))
 
 
@@ -4233,10 +4162,10 @@ async def paths_view(update: Update, context: ContextTypes.DEFAULT_TYPE):
     rows = q("SELECT * FROM paths ORDER BY id DESC", fetch="all")
     if not rows:
         await update.message.reply_text(
-            "🛤 المسارات التعليمية: مجموعات دورات مرتبة نحو هدف مهني واحد.\nلا توجد مسارات بعد.")
+            "🟪 🛤 المسارات التعليمية: مجموعات دورات مرتبة نحو هدف مهني واحد.\nلا توجد مسارات بعد.")
         return
     kb = [[InlineKeyboardButton(f"🛤 {r['title'][:36]}", callback_data=f"pthv:{r['id']}")] for r in rows]
-    await update.message.reply_text("🛤 المسارات التعليمية — اختر مساراً:",
+    await update.message.reply_text("🟪 🛤 المسارات التعليمية — اختر مساراً:",
                                     reply_markup=InlineKeyboardMarkup(kb))
 
 
@@ -4294,7 +4223,7 @@ async def ps_att_code(update, context, payload):
     context.user_data.pop("ps:att_code", None)
     s = get_student(update.effective_user.id)
     if not code:
-        await update.message.reply_text("الكود غير صحيح. اضغط «🗓 الحضور» وحاول مجدداً.")
+        await update.message.reply_text("الكود غير صحيح. اضغط «🟦 🗓 الحضور» وحاول مجدداً.")
         return
     sess = q("SELECT * FROM attendance_sessions WHERE code=? AND active=1 AND expires_at>? ORDER BY id DESC LIMIT 1",
              (code, now()), "one")
@@ -4331,7 +4260,7 @@ async def account_view(update: Update, context: ContextTypes.DEFAULT_TYPE):
         f"الاسم: {s['full_name']}\nالهاتف: {s['phone'] or 'غير مسجل'}\n"
         f"الدولة: {s['country'] or 'غير مسجلة'}\nتاريخ التسجيل: {s['created_at']}\n"
         f"اللغة: {'العربية' if (s['lang'] or 'ar') == 'ar' else 'English'}\n\n"
-        f"🎓 دوراتي: {n_enr}\n🏆 شهاداتي: {n_cert}\n"
+        f"🟪 🎓 دوراتي: {n_enr}\n🟨 🏆 شهاداتي: {n_cert}\n"
         + (f"⭐ اشتراكي: نشط حتى {sub['expires_at']}" if sub else "⭐ الاشتراك: لا يوجد"),
         reply_markup=InlineKeyboardMarkup(kb))
 
@@ -4618,7 +4547,7 @@ async def ps_tkt_reply(update, context, payload):
     else:
         await update.message.reply_text(f"✅ أُرسل رد الإدارة على التذكرة #{tid}.")
         await notify(context.bot, t["telegram_id"],
-               f"💬 رد جديد على تذكرتك #{tid} من فريق الدعم. افتحها من ☎️ الدعم الفني.")
+               f"💬 رد جديد على تذكرتك #{tid} من فريق الدعم. افتحها من 🟧 ☎️ الدعم الفني.")
 
 # ------------------------- الاختبارات (الطالب) -------------------------
 async def student_exams(update: Update, context: ContextTypes.DEFAULT_TYPE):
@@ -4961,7 +4890,7 @@ async def exam_lb_cb(update: Update, context: ContextTypes.DEFAULT_TYPE):
 async def exback_cb(update: Update, context: ContextTypes.DEFAULT_TYPE):
     qry = update.callback_query
     await qry.answer()
-    await swap(qry, "📝 اختر اختباراً من زر «📝 الاختبارات» في القائمة.")
+    await swap(qry, "📝 اختر اختباراً من زر «🟦 📝 الاختبارات» في القائمة.")
 
 
 async def liv_cb(update: Update, context: ContextTypes.DEFAULT_TYPE):
@@ -5254,9 +5183,7 @@ async def ins_panel(update: Update, context: ContextTypes.DEFAULT_TYPE):
                    facts, ["من هنا تدير برامجك التعليمية ومحتواك وطلابك.",
                            "تابع التقييمات والجلسات والمستحقات من الأدوات أدناه."],
                    "نصنع المعرفة معاً — LAMHAH ELITE"),
-        INSTRUCTOR_KB,
-        banner_title="مركز قيادة المدرب",
-        banner_subtitle=(s["full_name"] if s else "مرحباً بك في مساحة المدربين"))
+        INSTRUCTOR_KB)
 
 
 async def ins_courses(update: Update, context: ContextTypes.DEFAULT_TYPE):
@@ -5265,7 +5192,7 @@ async def ins_courses(update: Update, context: ContextTypes.DEFAULT_TYPE):
         return
     mine = _teachable_courses(uid)
     if not mine:
-        await update.message.reply_text("لا توجد دورات لك بعد. اضغط «➕ دورة جديدة».")
+        await update.message.reply_text("لا توجد دورات لك بعد. اضغط «🟪 ➕ دورة جديدة».")
         return
     kb = []
     for c in mine:
@@ -5382,11 +5309,11 @@ async def ins_exams(update: Update, context: ContextTypes.DEFAULT_TYPE):
              ORDER BY e.id DESC""", fetch="all")
     rows = [r for r in rows if r["course_id"] in mine]
     if not rows:
-        await update.message.reply_text("لا توجد اختبارات لك. اضغط «➕ إنشاء اختبار».")
+        await update.message.reply_text("لا توجد اختبارات لك. اضغط «🟦 ➕ إنشاء اختبار».")
         return
     kb = [[InlineKeyboardButton(f"📝 #{r['id']} {r['title'][:28]}", callback_data=f"exi:{r['id']}")]
           for r in rows]
-    await update.message.reply_text("📝 اختباراتي:", reply_markup=InlineKeyboardMarkup(kb))
+    await update.message.reply_text("🟦 📝 اختباراتي:", reply_markup=InlineKeyboardMarkup(kb))
 
 
 async def ins_assignments(update: Update, context: ContextTypes.DEFAULT_TYPE):
@@ -5487,7 +5414,7 @@ async def ins_lives(update: Update, context: ContextTypes.DEFAULT_TYPE):
              fetch="all")
     rows = [r for r in rows if r["course_id"] in mine]
     if not rows:
-        await update.message.reply_text("🎥 لا توجد فصول مباشرة. اضغط «➕ فصل مباشر» لجدولة محاضرة.")
+        await update.message.reply_text("🎥 لا توجد فصول مباشرة. اضغط «🟦 ➕ فصل مباشر» لجدولة محاضرة.")
         return
     lines = ["🎥 استوديو الفصول المباشرة", "━━━━━━━━━━━━━━━━━━",
              "الفصل المباشر = موعد المحاضرة ورابط دخول القاعة (Zoom / Meet).\n"
@@ -5534,8 +5461,8 @@ async def attc_cb(update: Update, context: ContextTypes.DEFAULT_TYPE):
     await swap(qry,
                f"🗓 فُتحت جلسة حضور لدورة «{course['title']}»\n\n"
                f"🔑 كود الحضور: {code}\n⏳ صالح حتى: {(datetime.now() + timedelta(minutes=45)).strftime('%H:%M')}\n"
-               f"👥 الطلاب المسجلون: {n}\n\n"
-               "شارك الكود مع الطلاب الحاضرين؛ يسجلون حضورهم عبر زر «🗓 الحضور».")
+               f"🟦 👥 الطلاب المسجلون: {n}\n\n"
+               "شارك الكود مع الطلاب الحاضرين؛ يسجلون حضورهم عبر زر «🟦 🗓 الحضور».")
 
 
 async def attlive_cb(update: Update, context: ContextTypes.DEFAULT_TYPE):
@@ -5618,7 +5545,7 @@ async def ins_ratings(update: Update, context: ContextTypes.DEFAULT_TYPE):
 async def cc_start(update: Update, context: ContextTypes.DEFAULT_TYPE):
     uid = update.effective_user.id
     if not can_teach(uid):
-        await update.message.reply_text("⛔ إنشاء الدورات للمدربين المعتمدين والإدارة. قدّم طلبك من «👤 حسابي».")
+        await update.message.reply_text("⛔ إنشاء الدورات للمدربين المعتمدين والإدارة. قدّم طلبك من «🟫 👤 حسابي».")
         return ConversationHandler.END
     clear_pseudo(context)
     context.user_data["cc"] = {"by": "admin" if is_admin(uid) else "instructor"}
@@ -5909,7 +5836,7 @@ async def la_again_start(update: Update, context: ContextTypes.DEFAULT_TYPE):
     cid = context.user_data.get("la_last_course")
     course = course_by_id(cid) if cid else None
     if not can_teach(uid) or not course or (not is_admin(uid) and course["instructor_id"] != (get_student(uid) or {"id": 0})["id"]):
-        await update.message.reply_text("اختر «➕ إضافة درس» لبدء جلسة جديدة.",
+        await update.message.reply_text("اختر «🟪 ➕ إضافة درس» لبدء جلسة جديدة.",
                                         reply_markup=ADMIN_KB if is_admin(uid) else INSTRUCTOR_KB)
         return ConversationHandler.END
     context.user_data["la"] = {"course_id": cid, "assets": [], "content_parts": []}
@@ -6126,7 +6053,7 @@ async def la_module(update: Update, context: ContextTypes.DEFAULT_TYPE):
     t = (update.message.text or "").strip()
     d = context.user_data.get("la") or {}
     if not d:
-        await update.message.reply_text("انتهت الجلسة، ابدأ من «➕ إضافة درس».")
+        await update.message.reply_text("انتهت الجلسة، ابدأ من «🟪 ➕ إضافة درس».")
         return ConversationHandler.END
     cid = d["course_id"]
     if t in {"جديد", "جديد."}:
@@ -6154,7 +6081,7 @@ async def la_module_title(update: Update, context: ContextTypes.DEFAULT_TYPE):
     t = (update.message.text or "").strip()
     d = context.user_data.get("la") or {}
     if not d:
-        await update.message.reply_text("انتهت الجلسة، ابدأ من «➕ إضافة درس».")
+        await update.message.reply_text("انتهت الجلسة، ابدأ من «🟪 ➕ إضافة درس».")
         return ConversationHandler.END
     if len(t) < 2:
         await update.message.reply_text("عنوان قصير، أعد الكتابة:")
@@ -6171,7 +6098,7 @@ async def la_title(update: Update, context: ContextTypes.DEFAULT_TYPE):
     t = (update.message.text or "").strip()
     d = context.user_data.get("la") or {}
     if not d:
-        await update.message.reply_text("انتهت الجلسة، ابدأ من «➕ إضافة درس».")
+        await update.message.reply_text("انتهت الجلسة، ابدأ من «🟪 ➕ إضافة درس».")
         return ConversationHandler.END
     if len(t) < 2:
         await update.message.reply_text("عنوان قصير، أعد الكتابة:")
@@ -6299,7 +6226,7 @@ async def _la_save(update: Update, context: ContextTypes.DEFAULT_TYPE):
         n_sent = 0
         for st in stus:
             r = await notify(context.bot, st["telegram_id"],
-                             f"📖 درس جديد في «{course['title']}»: {title}\nافتح 🎓 دوراتي لمتابعته.",
+                             f"📖 درس جديد في «{course['title']}»: {title}\nافتح 🟪 🎓 دوراتي لمتابعته.",
                              kind="lesson_new", dedup_minutes=30)
             if r:
                 n_sent += 1
@@ -6647,7 +6574,7 @@ async def ec_moreq(update: Update, context: ContextTypes.DEFAULT_TYPE):
 async def _ec_save(update: Update, context: ContextTypes.DEFAULT_TYPE):
     d = context.user_data.pop("ec", None)
     if not d or not d.get("course_id"):
-        await update.message.reply_text("انتهت جلسة الإنشاء، ابدأ من «➕ إنشاء اختبار».",
+        await update.message.reply_text("انتهت جلسة الإنشاء، ابدأ من «🟦 ➕ إنشاء اختبار».",
                                         reply_markup=ADMIN_KB if is_admin(update.effective_user.id) else INSTRUCTOR_KB)
         return ConversationHandler.END
     if not d.get("questions"):
@@ -6669,7 +6596,7 @@ async def _ec_save(update: Update, context: ContextTypes.DEFAULT_TYPE):
     kb = ADMIN_KB if is_admin(uid) else INSTRUCTOR_KB
     await update.message.reply_text(
         f"✅ أُنشئ الاختبار «{d['title']}» بـ {len(d['questions'])} سؤالاً بنجاح.\n"
-        "سيظهر لطلاب الدورة من زر «📝 الاختبارات».", reply_markup=kb)
+        "سيظهر لطلاب الدورة من زر «🟦 📝 الاختبارات».", reply_markup=kb)
     # إشعار الطلاب المسجلين باختبار جديد
     course = course_by_id(d["course_id"])
     if course and course["is_published"]:
@@ -6678,7 +6605,7 @@ async def _ec_save(update: Update, context: ContextTypes.DEFAULT_TYPE):
         for st in stus:
             await notify(context.bot, st["telegram_id"],
                          f"📝 اختبار جديد أُضيف لدورة «{course['title']}»: {d['title']}\n"
-                         "جرّبه من «📝 الاختبارات» — حظاً موفقاً!", kind="exam_new", dedup_minutes=30)
+                         "جرّبه من «🟦 📝 الاختبارات» — حظاً موفقاً!", kind="exam_new", dedup_minutes=30)
             await asyncio.sleep(0.04)
     return ConversationHandler.END
 
@@ -6756,7 +6683,7 @@ async def lc_time(update: Update, context: ContextTypes.DEFAULT_TYPE):
     for st in students:
         await notify(context.bot, st["telegram_id"],
                f"🎥 فصل مباشر جديد في دورة «{course['title'] if course else ''}»\n"
-               f"📌 {d['title']}\n🕒 {'' if t == '-' else t}\nافتح بطاقة الدورة ← 🎥 الفصول المباشرة")
+               f"📌 {d['title']}\n🕒 {'' if t == '-' else t}\nافتح بطاقة الدورة ← 🟦 🎥 الفصول المباشرة")
     return ConversationHandler.END
 
 
@@ -6959,9 +6886,7 @@ async def admin_panel_msg(update, context):
                    facts, ["راقب الأداء وراجع الطلبات وأدر التجربة التعليمية من مكان واحد.",
                            "اختر مساحة العمل من لوحة الإدارة أدناه."],
                    "التميز يبدأ من الإدارة — LAMHAH ELITE"),
-        ADMIN_KB,
-        banner_title="مركز القيادة والإدارة",
-        banner_subtitle="مرحباً بك في منظومة التحكم المركزية")
+        ADMIN_KB)
 
 
 async def admin_panel(update: Update, context: ContextTypes.DEFAULT_TYPE):
@@ -6988,7 +6913,7 @@ async def admin_users(update: Update, context: ContextTypes.DEFAULT_TYPE):
         items.append(f"{r['full_name']}  •  {role_label}  •  {state}\n   🗂 سجل: #{r['id']}  |  🆔 Telegram: {r['telegram_id']}  |  ☎ {r['phone'] or '—'}")
     user_rows=[[InlineKeyboardButton(f"👤 {r['full_name'][:22]} · #{r['id']} · {r['telegram_id']}",callback_data=f"stu:{r['id']}")] for r in rows]
     kb=InlineKeyboardMarkup(user_rows+[[InlineKeyboardButton("🔍 البحث في المستخدمين", callback_data="stusearch")],
-                             [InlineKeyboardButton("👥 الطلاب", callback_data="admstu:refresh")]])
+                             [InlineKeyboardButton("🟦 👥 الطلاب", callback_data="admstu:refresh")]])
     await update.effective_message.reply_text(
         elite_card("مركز هوية المجتمع", "إدارة جميع الحسابات والأدوار من مكان واحد",
                    [elite_stat("إجمالي المستخدمين",total,"♙"),elite_stat("الطلاب",students,"◈"),
@@ -7008,7 +6933,7 @@ async def admin_students(update: Update, context: ContextTypes.DEFAULT_TYPE):
     n_ban = q("""SELECT COUNT(*) AS c FROM students
                  WHERE COALESCE(role,'student')='student' AND telegram_id!=? AND account_state IN ('banned','suspended')""",
               (ADMIN_ID,), "one")["c"]
-    lines = [f"👥 الطلاب ({n} إجمالاً — آخر 30) | ممنوعون: {n_ban}:", ""]
+    lines = [f"🟦 👥 الطلاب ({n} إجمالاً — آخر 30) | ممنوعون: {n_ban}:", ""]
     kb = []
     for display_no, r in enumerate(rows, start=1):
         st = r["account_state"] or "active"
@@ -7303,7 +7228,7 @@ async def insap_cb(update: Update, context: ContextTypes.DEFAULT_TYPE):
 async def admin_courses(update: Update, context: ContextTypes.DEFAULT_TYPE):
     rows = courses_all()
     if not rows:
-        await update.message.reply_text("لا توجد دورات بعد. استخدم «➕ إضافة دورة».")
+        await update.message.reply_text("لا توجد دورات بعد. استخدم «🟪 ➕ إضافة دورة».")
         return
     kb = []
     for display_no, c in enumerate(rows[:30], start=1):
@@ -7403,7 +7328,7 @@ async def admin_courses_msg(qry):
         return
     kb = [[InlineKeyboardButton(f"#{c['id']} {c['title'][:28]}", callback_data=f"acrs:{c['id']}")]
           for c in rows[:30]]
-    await swap(qry, f"📚 إدارة الدورات ({len(rows)}):", InlineKeyboardMarkup(kb))
+    await swap(qry, f"🟪 📚 إدارة الدورات ({len(rows)}):", InlineKeyboardMarkup(kb))
 
 
 async def cpub_cb(update: Update, context: ContextTypes.DEFAULT_TYPE):
@@ -7436,7 +7361,7 @@ async def cnotif_cb(update: Update, context: ContextTypes.DEFAULT_TYPE):
         context.bot,
         f"📣 دورة جديدة في أكاديمية لمحة!\n\n📚 {course['title']}\n💰 السعر: {price}\n"
         f"🏷 المستوى: {LEVELS.get(course['level'] or 'beginner', '')}\n\n"
-        "افتح البوت ← 📚 الدورات التعليمية للتفاصيل والالتحاق.")
+        "افتح البوت ← 🟪 📚 الدورات التعليمية للتفاصيل والالتحاق.")
     await qry.message.reply_text(f"📬 أُرسل الإشعار: {sent} ناجح / {failed} فشل.")
 
 
@@ -7460,7 +7385,7 @@ async def cappr_cb(update: Update, context: ContextTypes.DEFAULT_TYPE):
             if ins:
                 await notify(context.bot, ins["telegram_id"],
                        f"🎉 اعتُمدت دورتك «{course['title']}» ونُشرت للطلاب!\n"
-                       "أضف الدروس من «➕ إضافة درس».")
+                       "أضف الدروس من «🟪 ➕ إضافة درس».")
     else:
         context.user_data["ps:crej"] = int(cid)
         await qry.message.reply_text("اكتب سبب رفض الدورة ليراه المدرب:")
@@ -7479,7 +7404,7 @@ async def ps_crej(update, context, cid):
         if ins:
             await notify(context.bot, ins["telegram_id"],
                    f"رُفضت دورة «{course['title']}» لسبب:\n{text}\n\n"
-                   "عدّلها وقدمها من جديد عبر «📚 دوراتي».")
+                   "عدّلها وقدمها من جديد عبر «🟪 📚 دوراتي».")
 
 
 async def cprice_cb(update: Update, context: ContextTypes.DEFAULT_TYPE):
@@ -7857,7 +7782,7 @@ async def _amod_render(qry, cid, mid):
                                         callback_data=f"lvis:{cid}:{l['id']}"),
                    InlineKeyboardButton("📦 نقل", callback_data=f"lmv:{cid}:{l['id']}"),
                    InlineKeyboardButton("📝 النص", callback_data=f"leditcontent:{cid}:{l['id']}")])
-    kb.append([InlineKeyboardButton("➕ إضافة درس لهذه الوحدة", callback_data="noop")])
+    kb.append([InlineKeyboardButton("🟪 ➕ إضافة درس لهذه الوحدة", callback_data="noop")])
     kb.append([InlineKeyboardButton("🔙 الوحدات", callback_data=f"ales:{cid}")])
     n_hidden = sum(1 for l in rows if not int(l["is_published"] or 0))
     text = ui.admin_card_html(
@@ -8139,7 +8064,7 @@ async def admin_payments(update: Update, context: ContextTypes.DEFAULT_TYPE):
         lines.append("لا توجد طلبات معلقة حالياً ✅")
     n_ref = q("SELECT COUNT(*) AS c FROM payment_requests WHERE refund_status='refunded'", fetch="one")["c"]
     kb.append([InlineKeyboardButton(f"💸 الاستردادات ({n_ref})", callback_data="refundlist"),
-               InlineKeyboardButton("🎟 الكوبونات", callback_data="coupons")])
+               InlineKeyboardButton("🟩 🎟 الكوبونات", callback_data="coupons")])
     await update.message.reply_text("\n".join(lines), reply_markup=InlineKeyboardMarkup(kb) if kb else None)
 
 
@@ -8226,7 +8151,7 @@ async def pappr_cb(update: Update, context: ContextTypes.DEFAULT_TYPE):
         if course:
             await notify(context.bot, buyer["telegram_id"],
                    f"🎉 اعتُمد الدفع وفُعّلت دورة «{course['title']}»!\n"
-                   "افتح: 🎓 دوراتي ← اضغط الدورة ← ▶️ متابعة الدروس.")
+                   "افتح: 🟪 🎓 دوراتي ← اضغط الدورة ← ▶️ متابعة الدروس.")
     try:
         await qry.edit_message_reply_markup(reply_markup=None)
     except Exception:
@@ -8257,7 +8182,7 @@ async def ps_reject(update, context, rid):
     await update.message.reply_text(f"✅ رُفض الطلب #{rid} وأُبلغ الطالب بالسبب.")
     await notify(context.bot, req["telegram_id"],
            f"ℹ️ لم يُعتمد إثبات الدفع (الطلب #{rid}).\nالسبب: {text}\n\n"
-           "يمكنك إعادة المحاولة من بطاقة الدورة، أو التواصل عبر ☎️ الدعم الفني.")
+           "يمكنك إعادة المحاولة من بطاقة الدورة، أو التواصل عبر 🟧 ☎️ الدعم الفني.")
 
 
 async def pview_cb(update: Update, context: ContextTypes.DEFAULT_TYPE):
@@ -8287,7 +8212,7 @@ async def admin_pay_settings(update: Update, context: ContextTypes.DEFAULT_TYPE)
     code = pricing_currency()
     methods = q("SELECT * FROM payment_methods ORDER BY id", fetch="all")
     on = sum(1 for m in methods if m["enabled"])
-    lines = ["⚙️ إعدادات الدفع والعملات", "",
+    lines = ["🟩 ⚙️ إعدادات الدفع والعملات", "",
              f"💱 عملة التسعير: {currency_display(code)}",
              f"💳 وسائل الدفع: {on} مفعلة من {len(methods)}", "",
              "وسائل الدفع (اضغط للتحكم):"]
@@ -8295,7 +8220,7 @@ async def admin_pay_settings(update: Update, context: ContextTypes.DEFAULT_TYPE)
                                 callback_data=f"pm:{m['id']}")] for m in methods]
     kb.append([InlineKeyboardButton("💱 تغيير عملة التسعير", callback_data="cur:open"),
                InlineKeyboardButton("💱 أسعار الصرف", callback_data="rates:open")])
-    kb.append([InlineKeyboardButton("➕ إضافة وسيلة دفع", callback_data="pmadd")])
+    kb.append([InlineKeyboardButton("🟩 ➕ إضافة وسيلة دفع", callback_data="pmadd")])
     await update.message.reply_text("\n".join(lines), reply_markup=InlineKeyboardMarkup(kb))
 
 
@@ -8340,7 +8265,7 @@ async def admin_pay_settings_msg(qry):
     kb.append([InlineKeyboardButton("💱 عملة التسعير", callback_data="cur:open"),
                InlineKeyboardButton("💱 أسعار الصرف", callback_data="rates:open")])
     kb.append([InlineKeyboardButton("➕ إضافة وسيلة", callback_data="pmadd")])
-    await swap(qry, f"⚙️ إعدادات الدفع\n💱 عملة التسعير: {currency_display(code)}\nاختر وسيلة للتحكم:",
+    await swap(qry, f"🟩 ⚙️ إعدادات الدفع\n💱 عملة التسعير: {currency_display(code)}\nاختر وسيلة للتحكم:",
                InlineKeyboardMarkup(kb))
 
 
@@ -8460,7 +8385,7 @@ async def pmadd_cb(update: Update, context: ContextTypes.DEFAULT_TYPE):
 
 async def pm_add_start_msg(qry):
     await qry.message.reply_text(
-        "➕ إضافة وسيلة دفع جديدة\nمن لوحة الإدارة اضغط زر «➕ إضافة وسيلة دفع» في القائمة النصية.")
+        "🟩 ➕ إضافة وسيلة دفع جديدة\nمن لوحة الإدارة اضغط زر «🟩 ➕ إضافة وسيلة دفع» في القائمة النصية.")
 
 
 async def pm_add_start(update: Update, context: ContextTypes.DEFAULT_TYPE):
@@ -8468,7 +8393,7 @@ async def pm_add_start(update: Update, context: ContextTypes.DEFAULT_TYPE):
         await update.message.reply_text("⛔ للإدارة فقط.")
         return ConversationHandler.END
     clear_pseudo(context)
-    await update.message.reply_text("➕ إضافة وسيلة دفع\n\nاكتب اسم الوسيلة (مثال: محفظة كاش تجريبي):",
+    await update.message.reply_text("🟩 ➕ إضافة وسيلة دفع\n\nاكتب اسم الوسيلة (مثال: محفظة كاش تجريبي):",
                                     reply_markup=ReplyKeyboardRemove())
     return PM_NAME
 
@@ -8880,7 +8805,7 @@ async def subx_cb(update: Update, context: ContextTypes.DEFAULT_TYPE):
     await qry.message.reply_text("⏹ أُنهي الاشتراك وأُوقفت مزاياه.")
     if st:
         await notify(context.bot, st["telegram_id"],
-               "ℹ️ أنهت الإدارة اشتراكك. لمتابعة الوصول للمحتوى المشمول جدد اشتراكك من «⭐ الاشتراكات».")
+               "ℹ️ أنهت الإدارة اشتراكك. لمتابعة الوصول للمحتوى المشمول جدد اشتراكك من «🟩 ⭐ الاشتراكات».")
 
 # ------------------------- الإحالات والسحب -------------------------
 async def admin_referrals(update: Update, context: ContextTypes.DEFAULT_TYPE):
@@ -9160,7 +9085,7 @@ async def admin_reports(update: Update, context: ContextTypes.DEFAULT_TYPE):
             total_enr += 1
     comp = round(total_pct / total_enr, 1) if total_enr else 0
     lines = ["📊 تقارير الأكاديمية", "",
-             f"👥 الطلاب: {n_stu} (نشطون {n_active} | ممنوعون {n_banned})",
+             f"🟦 👥 الطلاب: {n_stu} (نشطون {n_active} | ممنوعون {n_banned})",
              f"📚 الدورات: {n_crs} (منشورة {n_pub}) | 📖 الدروس: {n_les}",
              f"🎓 تسجيلات نشطة: {n_enr} | نسبة الإكمال: {comp}% | ⭐ اشتراكات نشطة: {n_sub}", "",
              f"💰 إيرادات الدورات: {fmt_amt(rev_all)} {pc} (هذا الشهر: {fmt_amt(rev_month)})",
@@ -9211,13 +9136,13 @@ async def libx_cb(update: Update, context: ContextTypes.DEFAULT_TYPE):
 async def admin_paths(update: Update, context: ContextTypes.DEFAULT_TYPE):
     rows = q("SELECT * FROM paths ORDER BY id DESC", fetch="all")
     kb = [[InlineKeyboardButton("➕ مسار جديد", callback_data="pthnew")],
-          [InlineKeyboardButton("➕ إضافة دورة لمسار", callback_data="pthadd")]]
+          [InlineKeyboardButton("🟪 ➕ إضافة دورة لمسار", callback_data="pthadd")]]
     for r in rows:
         n = q("SELECT COUNT(*) AS c FROM path_courses WHERE path_id=?", (r["id"],), "one")["c"]
         kb.append([InlineKeyboardButton(f"🛤 {r['title'][:26]} ({n} دورة)", callback_data=f"pthv:{r['id']}"),
                    InlineKeyboardButton("🗑", callback_data=f"pthx:{r['id']}")])
     await update.message.reply_text(
-        f"🛤 المسارات التعليمية ({len(rows)}):", reply_markup=InlineKeyboardMarkup(kb) if len(kb) > 2 else None)
+        f"🟪 🛤 المسارات التعليمية ({len(rows)}):", reply_markup=InlineKeyboardMarkup(kb) if len(kb) > 2 else None)
 
 
 async def pthnew_cb(update: Update, context: ContextTypes.DEFAULT_TYPE):
@@ -9239,7 +9164,7 @@ async def ps_path_new(update, context, payload):
     context.user_data.pop("ps:path_new", None)
     q("INSERT INTO paths(title,description,created_at) VALUES(?,?,?)",
       (payload["title"][:150], text[:1500], now()))
-    await update.message.reply_text("✅ أُنشئ المسار. أضف إليه الدورات بالترتيب من زر «➕ إضافة دورة لمسار».")
+    await update.message.reply_text("✅ أُنشئ المسار. أضف إليه الدورات بالترتيب من زر «🟪 ➕ إضافة دورة لمسار».")
 
 
 async def pthadd_cb(update: Update, context: ContextTypes.DEFAULT_TYPE):
@@ -9248,7 +9173,7 @@ async def pthadd_cb(update: Update, context: ContextTypes.DEFAULT_TYPE):
     context.user_data["ps:path_add"] = {"stage": 1}
     rows = q("SELECT * FROM paths ORDER BY id DESC", fetch="all")
     listing = "\n".join(f"{r['id']} — {r['title']}" for r in rows) or "لا توجد مسارات"
-    await qry.message.reply_text(f"➕ إضافة دورة لمسار\n\nأرسل رقم المسار:\n{listing}")
+    await qry.message.reply_text(f"🟪 ➕ إضافة دورة لمسار\n\nأرسل رقم المسار:\n{listing}")
 
 
 async def ps_path_add(update, context, payload):
@@ -9303,7 +9228,7 @@ async def admin_tickets(update: Update, context: ContextTypes.DEFAULT_TYPE):
     n_open = q("SELECT COUNT(*) AS c FROM tickets WHERE status='open'", fetch="one")["c"]
     n_closed = q("SELECT COUNT(*) AS c FROM tickets WHERE status='closed'", fetch="one")["c"]
     n_new = q("SELECT COUNT(*) AS c FROM tickets WHERE status='open' AND COALESCE(assignee_id,0)=0", fetch="one")["c"]
-    lines = [f"🎫 الدعم الفني — مفتوحة: {n_open} | جديدة (بلا مسؤول): {n_new} | مغلقة: {n_closed}", ""]
+    lines = [f"🟧 🎫 الدعم الفني — مفتوحة: {n_open} | جديدة (بلا مسؤول): {n_new} | مغلقة: {n_closed}", ""]
     kb = [[InlineKeyboardButton(f"📬 الجديدة ({n_new})", callback_data="tktf:new"),
            InlineKeyboardButton(f"📥 المفتوحة ({n_open})", callback_data="tktf:open")],
           [InlineKeyboardButton(f"✅ المغلقة ({n_closed})", callback_data="tktf:closed")]]
@@ -9429,7 +9354,7 @@ async def admin_system(update: Update, context: ContextTypes.DEFAULT_TYPE):
     n_settings = q("SELECT COUNT(*) AS c FROM academy_settings", fetch="one")["c"]
     n_backups = len([f for f in os.listdir(BACKUP_DIR) if f.startswith("lamhah_")]) if os.path.isdir(BACKUP_DIR) else 0
     await update.message.reply_text(
-        "🛠 أدوات النظام\n\n"
+        "🟥 🛠 أدوات النظام\n\n"
         "• النسخ الاحتياطي: إنشاء + فحص سلامة + استعادة نسخة\n"
         "• سجل الأخطاء: آخر 40 سطراً | سجل الإشعارات: حالة الإرسال\n"
         "• إعدادات عامة: الاسم، الدعم، المكافآت، التوقيع، الترحيب\n"
@@ -9469,7 +9394,7 @@ async def errlog_cb(update: Update, context: ContextTypes.DEFAULT_TYPE):
 
 
 # =====================================================================
-# 🛡️ النسخ الاحتياطي والاستعادة — خزنة سيادية داخل البوت (للإدارة العليا فقط)
+# 🟥 🛡️ النسخ الاحتياطي والاستعادة — خزنة سيادية داخل البوت (للإدارة العليا فقط)
 # =====================================================================
 BACKUP_UPLOAD_FLAG = "bk_wait_zip"
 
@@ -10102,7 +10027,7 @@ async def admin_exams(update: Update, context: ContextTypes.DEFAULT_TYPE):
     rows = q("""SELECT e.*, c.title AS ctitle FROM exams e LEFT JOIN courses c ON c.id=e.course_id
              ORDER BY e.id DESC LIMIT 25""", fetch="all")
     if not rows:
-        await update.message.reply_text("لا توجد اختبارات بعد. استخدم «➕ إنشاء اختبار».")
+        await update.message.reply_text("لا توجد اختبارات بعد. استخدم «🟦 ➕ إنشاء اختبار».")
         return
     kb = [[InlineKeyboardButton(f"📝 #{r['id']} {r['title'][:26]}", callback_data=f"exv:{r['id']}")]
           for r in rows]
@@ -10435,7 +10360,7 @@ async def show_instructor_agreement(update, context, s):
             f"٪ نسبة المدرب من كل عملية شراء معتمدة لدوراته: {fmt_amt(default_pct)}%\n"
             f"💸 نسبة الأكاديمية: {fmt_amt(100 - float(default_pct or 0))}%\n\n"
             "• تُحتسب المستحقات تلقائياً عند اعتماد كل دفع.\n"
-            "• يمكن تعديل النسبة لاحقاً من «🎓 المدربون».\n"
+            "• يمكن تعديل النسبة لاحقاً من «🟦 🎓 المدربون».\n"
             "• الموافقة تمنح لوحة المدرب بصلاحيات محدودة دون صلاحيات الإدارة.")
     kb = [[InlineKeyboardButton(f"✅ موافقة بالنسبة {fmt_amt(default_pct)}%",
                                 callback_data=f"insok:{s['id']}:{default_pct}")],
@@ -10512,7 +10437,7 @@ async def admin_supervisors(update: Update, context: ContextTypes.DEFAULT_TYPE):
         await update.message.reply_text("⛔ للإدارة الكاملة فقط.")
         return
     rows = q("SELECT * FROM students WHERE role='supervisor' ORDER BY id", fetch="all")
-    lines = ["🛡 المشرفون والصلاحيات", ""]
+    lines = ["🟥 🛡 المشرفون والصلاحيات", ""]
     kb = [[InlineKeyboardButton("➕ إضافة مشرف بالـ ID", callback_data="supadd")]]
     for r in rows:
         perms = [p.strip() for p in (r["permissions"] or "").split(",") if p.strip()]
@@ -10557,7 +10482,7 @@ async def ps_sup_add(update, context, _payload):
     alog(update.effective_user.id, "supervisor_add", f"student:{s['id']}", s["full_name"])
     await update.message.reply_text(
         f"✅ أصبح {s['full_name']} مشرفاً (بلا صلاحيات بعد).\n"
-        "حدد صلاحياته من «🛡 المشرفون» ← ⚙️ صلاحيات.")
+        "حدد صلاحياته من «🟥 🛡 المشرفون» ← ⚙️ صلاحيات.")
     await notify(context.bot, uid,
                  "🛡 منحتك الإدارة صفة مشرف في أكاديمية لمحة.\nستجد أقسامك المسموحة داخل لوحة الإدارة.")
 
@@ -10717,7 +10642,7 @@ async def admin_auditlog(update: Update, context: ContextTypes.DEFAULT_TYPE):
         return
     rows = q("SELECT * FROM admin_log ORDER BY id DESC LIMIT 20", fetch="all")
     n = q("SELECT COUNT(*) AS c FROM admin_log", fetch="one")["c"]
-    lines = [f"🧾 سجل العمليات الإدارية ({n} عملية — آخر 20):", ""]
+    lines = [f"🟨 🧾 سجل العمليات الإدارية ({n} عملية — آخر 20):", ""]
     kb = []
     if n > 20:
         kb.append([InlineKeyboardButton("⬇️ عرض 30 سابقة", callback_data=f"auditmore:{rows[-1]['id']}")])
@@ -10825,7 +10750,7 @@ async def insok_cb(update: Update, context: ContextTypes.DEFAULT_TYPE):
         f"✅ أصبح {s['full_name']} مدرباً معتمداً بنسبة {fmt_amt(pct)}% (سُجلت الاتفاقية في سجل العمليات).")
     await notify(context.bot, s["telegram_id"],
                  f"🎉 تمت الموافقة وفق الاتفاقية!\nأصبحت مدرباً معتمداً في أكاديمية لمحة بنسبة {fmt_amt(pct)}% من مبيعات دوراتك.\n"
-                 "لوحتك: «🧑‍🏫 لوحة المدرب» — أنشئ دورتك عبر «➕ دورة جديدة» وستُنشر بعد اعتماد الإدارة.")
+                 "لوحتك: «🧑‍🏫 لوحة المدرب» — أنشئ دورتك عبر «🟪 ➕ دورة جديدة» وستُنشر بعد اعتماد الإدارة.")
 
 
 async def insrate_cb(update: Update, context: ContextTypes.DEFAULT_TYPE):
@@ -10853,7 +10778,7 @@ async def ps_ins_rate(update, context, sid):
         if not (0 <= pct <= 90):
             raise ValueError
     except ValueError:
-        await update.message.reply_text("نسبة غير صحيحة (0-90). أعد من «🎓 المدربون».")
+        await update.message.reply_text("نسبة غير صحيحة (0-90). أعد من «🟦 🎓 المدربون».")
         return
     s = student_by_id(sid)
     if not s:
@@ -11480,7 +11405,7 @@ async def ps_ban(update, context, payload):
                  f"⛔ تم {'حظر' if kind == 'banned' else 'إيقاف'} حسابك في أكاديمية لمحة.\n"
                  f"السبب: {payload.get('reason') or '—'}\n"
                  f"المدة: {'دائمة — تواصل مع الدعم' if kind == 'banned' else f'حتى {until_txt}'}\n"
-                 "للاعتراض أو الاستفسار تواصل عبر ☎️ الدعم الفني.")
+                 "للاعتراض أو الاستفسار تواصل عبر 🟧 ☎️ الدعم الفني.")
 
 
 # ------------------------- إدارة شهادة واحدة: إلغاء/إعادة إصدار/إرسال -------------------------
@@ -11865,7 +11790,7 @@ async def repf_cb(update: Update, context: ContextTypes.DEFAULT_TYPE):
                f"💳 مدفوعات معتمدة: {pays['n']} بإجمالي {fmt_amt(pays['s'])} {pc}\n"
                f"💸 استردادات: {refs['n']} بإجمالي {fmt_amt(refs['s'])} {pc}\n"
                f"🏆 شهادات صادرة: {certs}\n\n"
-               "للتصدير: زر «📥 تصدير CSV» في «📊 التقارير».")
+               "للتصدير: زر «📥 تصدير CSV» في «🟨 📊 التقارير».")
 
 
 async def insperf_cb(update: Update, context: ContextTypes.DEFAULT_TYPE):
@@ -12015,7 +11940,7 @@ async def admin_faq(update: Update, context: ContextTypes.DEFAULT_TYPE):
         await update.message.reply_text("⛔ ليس لديك صلاحية.")
         return
     rows = q("SELECT * FROM faqs ORDER BY position,id", fetch="all")
-    lines = ["❓ الأسئلة الشائعة (إدارة):", ""]
+    lines = ["🟧 ❓ الأسئلة الشائعة (إدارة):", ""]
     kb = [[InlineKeyboardButton("➕ سؤال جديد", callback_data="faqnew")]]
     for r in rows:
         state = "🟢" if r["active"] else "⚪"
@@ -12087,7 +12012,7 @@ async def faq_student_view(update: Update, context: ContextTypes.DEFAULT_TYPE):
         return
     kb = [[InlineKeyboardButton(f"❓ {r['question'][:40]}", callback_data=f"fq:{r['id']}")]
           for r in rows]
-    await update.message.reply_text("❓ الأسئلة الشائعة — اضغط السؤال لعرض الجواب:",
+    await update.message.reply_text("🟧 ❓ الأسئلة الشائعة — اضغط السؤال لعرض الجواب:",
                                     reply_markup=InlineKeyboardMarkup(kb))
 
 
@@ -12106,7 +12031,7 @@ async def admin_competitions(update: Update, context: ContextTypes.DEFAULT_TYPE)
         await update.message.reply_text("⛔ ليس لديك صلاحية.")
         return
     rows = q("SELECT * FROM competitions ORDER BY id DESC LIMIT 10", fetch="all")
-    lines = ["🏁 المسابقات التعليمية (إدارة):", ""]
+    lines = ["🟨 🏁 المسابقات التعليمية (إدارة):", ""]
     kb = [[InlineKeyboardButton("➕ مسابقة جديدة", callback_data="cmpnew")]]
     for r in rows:
         n_ent = q("SELECT COUNT(*) AS c FROM competition_entries WHERE competition_id=?",
@@ -12181,7 +12106,7 @@ async def ps_comp_new(update, context, payload):
         context.bot,
         f"🏁 مسابقة تعليمية جديدة: {payload['title']}\n\n"
         + (f"🎁 الجائزة: {prize}\n" if prize else "")
-        + "أول إجابة صحيحة تُحسب لك — ادخل من زر «🏁 المسابقات» أو الزر أدناه.", kb)
+        + "أول إجابة صحيحة تُحسب لك — ادخل من زر «🟨 🏁 المسابقات» أو الزر أدناه.", kb)
     await update.message.reply_text(f"✅ أُطلقت المسابقة وأُذيعت ({sent} وصل / {failed} فشل).")
 
 
@@ -12194,7 +12119,7 @@ async def comp_student_view(update: Update, context: ContextTypes.DEFAULT_TYPE):
         await update.message.reply_text("🏁 لا توجد مسابقات نشطة حالياً — تابعنا!")
         return
     kb = [[InlineKeyboardButton(f"🏁 {r['title'][:40]}", callback_data=f"cmp:{r['id']}")] for r in rows]
-    await update.message.reply_text("🏁 المسابقات النشطة — شارك واربح:", reply_markup=InlineKeyboardMarkup(kb))
+    await update.message.reply_text("🟨 🏁 المسابقات النشطة — شارك واربح:", reply_markup=InlineKeyboardMarkup(kb))
 
 
 async def comp_answer_cb(update: Update, context: ContextTypes.DEFAULT_TYPE):
@@ -12384,7 +12309,7 @@ async def ps_tkt_file(update, context, payload):
     tid = payload.get("tid") if isinstance(payload, dict) else None
     if tid:
         await update.message.reply_text(
-            f"✅ اكتملت التذكرة #{tid}. سيرد الفريق عليك هنا — تابعها من «☎️ الدعم الفني».")
+            f"✅ اكتملت التذكرة #{tid}. سيرد الفريق عليك هنا — تابعها من «🟧 ☎️ الدعم الفني».")
 
 
 # ------------------------- تعريف المحادثات -------------------------
@@ -12398,7 +12323,7 @@ def build_conversations(persist):
          COUNTRY: [MessageHandler(filters.TEXT & ~filters.COMMAND, save_country)]},
         persist))
     convs.append(_conv("course_create",
-        [MessageHandler(filters.Regex(r"^(?:➕ إضافة دورة|➕ دورة جديدة)$"), cc_start)],
+        [MessageHandler(filters.Regex(r"^(?:🟪 ➕ إضافة دورة|🟪 ➕ دورة جديدة)$"), cc_start)],
         {C_TITLE: [MessageHandler(filters.TEXT & ~filters.COMMAND, cc_title)],
          C_DESC: [CallbackQueryHandler(cc_desc_skip_cb, pattern=r"^ccdesc:skip$"),
                   MessageHandler(filters.TEXT & ~filters.COMMAND, cc_desc)],
@@ -12413,7 +12338,7 @@ def build_conversations(persist):
          C_CONFIRM: [CallbackQueryHandler(cc_finish_cb, pattern=r"^ccfin:(?:save|draft)$")]},
         persist))
     convs.append(_conv("lesson_add",
-        [MessageHandler(filters.Regex(r"^➕ إضافة درس$"), la_start),
+        [MessageHandler(filters.Regex(r"^🟪 ➕ إضافة درس$"), la_start),
          MessageHandler(filters.Regex(r"^➕ درس آخر لنفس الدورة$"), la_again_start)],
         {L_COURSE: [CallbackQueryHandler(la_course_pick_cb, pattern=r"^la:course:\d+$"),
                     MessageHandler(filters.TEXT & ~filters.COMMAND, la_course)],
@@ -12431,7 +12356,7 @@ def build_conversations(persist):
                      MessageHandler(filters.TEXT & ~filters.COMMAND, la_content_text)]},
         persist))
     convs.append(_conv("exam_create",
-        [MessageHandler(filters.Regex(r"^➕ إنشاء اختبار$"), ec_start)],
+        [MessageHandler(filters.Regex(r"^🟦 ➕ إنشاء اختبار$"), ec_start)],
         {E_COURSE: [CallbackQueryHandler(ec_course_pick_cb, pattern=r"^ec:course:\d+$"),
                     MessageHandler(filters.TEXT & ~filters.COMMAND, ec_course)],
          E_TITLE: [CallbackQueryHandler(ec_title_preset_cb, pattern=r"^ec:title:(?:short|final)$"),
@@ -12453,11 +12378,11 @@ def build_conversations(persist):
          E_MOREQ: [MessageHandler(filters.TEXT & ~filters.COMMAND, ec_moreq)]},
         persist))
     convs.append(_conv("broadcast",
-        [MessageHandler(filters.Regex(r"^📢 إرسال إعلان$"), broadcast_start)],
+        [MessageHandler(filters.Regex(r"^🟧 📢 إرسال إعلان$"), broadcast_start)],
         {BROADCAST: [MessageHandler(filters.TEXT & ~filters.COMMAND, broadcast_finish)]},
         persist))
     convs.append(_conv("paymethod_add",
-        [MessageHandler(filters.Regex(r"^➕ إضافة وسيلة دفع$"), pm_add_start)],
+        [MessageHandler(filters.Regex(r"^🟩 ➕ إضافة وسيلة دفع$"), pm_add_start)],
         {PM_NAME: [MessageHandler(filters.TEXT & ~filters.COMMAND, pm_add_name)],
          PM_DETAILS: [MessageHandler(filters.TEXT & ~filters.COMMAND, pm_add_details)],
          PM_CURRENCIES: [MessageHandler(filters.TEXT & ~filters.COMMAND, pm_add_curr)],
@@ -12515,23 +12440,23 @@ PSEUDO = {
 
 # ------------------------- تنظيم لوحة الإدارة إلى مساحات عمل -------------------------
 ADMIN_SECTION_BUTTONS = {
-    "👤 إدارة المستخدمين": ("إدارة المستخدمين", ("students", "instructors", "supervisors"), [
-        ["👤 المستخدمون", "👥 الطلاب"], ["🎓 المدربون", "🛡 المشرفون"], ["🚫 المحظورون"], ["🔙 لوحة الإدارة"]]),
-    "🎓 الأكاديمية والدورات": ("الأكاديمية والدورات", ("courses", "exams"), [
-        ["📚 إدارة الدورات", "✅ اعتماد الدورات"], ["➕ إضافة دورة", "➕ إضافة درس"],
-        ["📝 الاختبارات", "➕ إنشاء اختبار"], ["🔙 لوحة الإدارة"]]),
-    "💰 المالية والمدفوعات": ("المالية والمدفوعات", "payments", [
-        ["💳 المدفوعات", "⚙️ إعدادات الدفع"], ["➕ إضافة وسيلة دفع", "💼 الاشتراكات"],
-        ["🎁 الإحالات والسحب", "🎟 الكوبونات"], ["🔙 لوحة الإدارة"]]),
-    "📣 التواصل والدعم": ("التواصل والدعم", ("tickets", "faq"), [
-        ["📢 إرسال إعلان", "🎫 الدعم الفني"], ["❓ الأسئلة الشائعة"], ["🔙 لوحة الإدارة"]]),
-    "🏆 الشهادات والتقارير": ("الشهادات والتقارير", ("reports", "certs", "competitions"), [
-        ["🏆 الشهادات", "🏁 المسابقات"], ["📊 التقارير", "🧾 سجل العمليات"], ["🔙 لوحة الإدارة"]]),
-    "⚙️ النظام والأمان": ("النظام والأمان", "system", [
-        ["🛡️ النسخ الاحتياطي والاستعادة"],
-        ["🛠 أدوات النظام", "🖥 تشغيل الأكاديمية"], ["🧾 سجل العمليات", "🛡 المشرفون"], ["🔙 لوحة الإدارة"]]),
-    "🛡️ النسخ الاحتياطي والاستعادة": ("خزنة النسخ الاحتياطي", "system", [
-        ["🛡️ فتح خزنة النسخ الاحتياطي"], ["🔙 لوحة الإدارة"]]),
+    "🟦 👤 إدارة المستخدمين": ("إدارة المستخدمين", ("students", "instructors", "supervisors"), [
+        ["🟦 👤 المستخدمون", "🟦 👥 الطلاب"], ["🟦 🎓 المدربون", "🟥 🛡 المشرفون"], ["🟥 🚫 المحظورون"], ["🔙 لوحة الإدارة"]]),
+    "🟪 🎓 الأكاديمية والدورات": ("الأكاديمية والدورات", ("courses", "exams"), [
+        ["🟪 📚 إدارة الدورات", "🟪 ✅ اعتماد الدورات"], ["🟪 ➕ إضافة دورة", "🟪 ➕ إضافة درس"],
+        ["🟦 📝 الاختبارات", "🟦 ➕ إنشاء اختبار"], ["🔙 لوحة الإدارة"]]),
+    "🟩 💰 المالية والمدفوعات": ("المالية والمدفوعات", "payments", [
+        ["🟩 💳 المدفوعات", "🟩 ⚙️ إعدادات الدفع"], ["🟩 ➕ إضافة وسيلة دفع", "🟩 💼 الاشتراكات"],
+        ["🟩 🎁 الإحالات والسحب", "🟩 🎟 الكوبونات"], ["🔙 لوحة الإدارة"]]),
+    "🟧 📣 التواصل والدعم": ("التواصل والدعم", ("tickets", "faq"), [
+        ["🟧 📢 إرسال إعلان", "🟧 🎫 الدعم الفني"], ["🟧 ❓ الأسئلة الشائعة"], ["🔙 لوحة الإدارة"]]),
+    "🟨 🏆 الشهادات والتقارير": ("الشهادات والتقارير", ("reports", "certs", "competitions"), [
+        ["🟨 🏆 الشهادات", "🟨 🏁 المسابقات"], ["🟨 📊 التقارير", "🟨 🧾 سجل العمليات"], ["🔙 لوحة الإدارة"]]),
+    "🟥 ⚙️ النظام والأمان": ("النظام والأمان", "system", [
+        ["🟥 🛡️ النسخ الاحتياطي والاستعادة"],
+        ["🟥 🛠 أدوات النظام", "🟥 🖥 تشغيل الأكاديمية"], ["🟨 🧾 سجل العمليات", "🟥 🛡 المشرفون"], ["🔙 لوحة الإدارة"]]),
+    "🟥 🛡️ النسخ الاحتياطي والاستعادة": ("خزنة النسخ الاحتياطي", "system", [
+        ["🟥 🛡️ فتح خزنة النسخ الاحتياطي"], ["🔙 لوحة الإدارة"]]),
 }
 
 async def admin_section_menu(update: Update, context: ContextTypes.DEFAULT_TYPE):
@@ -12561,18 +12486,18 @@ STUDENT_ACTIONS = {
 }
 
 ADMIN_ACTIONS = {
-    "👤 المستخدمون": admin_users, "👥 الطلاب": admin_students, "🎓 المدربون": admin_instructors,
-    "📚 إدارة الدورات": admin_courses, "✅ اعتماد الدورات": admin_pending_courses,
-    "📝 الاختبارات": admin_exams, "💳 المدفوعات": admin_payments,
-    "⚙️ إعدادات الدفع": admin_pay_settings, "💼 الاشتراكات": admin_subs,
-    "🎁 الإحالات والسحب": admin_referrals, "🏆 الشهادات": admin_certs,
-    "📊 التقارير": admin_reports,
-    "💬 محادثات الأعضاء": admin_chat_inbox,
-    "🎫 الدعم الفني": admin_tickets, "🛠 أدوات النظام": admin_system,
-    "🚫 المحظورون": banned_list_view, "🛡 المشرفون": admin_supervisors,
-    "🧾 سجل العمليات": admin_auditlog, "🎟 الكوبونات": admin_coupons,
-    "❓ الأسئلة الشائعة": admin_faq, "🏁 المسابقات": admin_competitions,
-    "🛡️ فتح خزنة النسخ الاحتياطي": backup_panel_view,
+    "🟦 👤 المستخدمون": admin_users, "🟦 👥 الطلاب": admin_students, "🟦 🎓 المدربون": admin_instructors,
+    "🟪 📚 إدارة الدورات": admin_courses, "🟪 ✅ اعتماد الدورات": admin_pending_courses,
+    "🟦 📝 الاختبارات": admin_exams, "🟩 💳 المدفوعات": admin_payments,
+    "🟩 ⚙️ إعدادات الدفع": admin_pay_settings, "🟩 💼 الاشتراكات": admin_subs,
+    "🟩 🎁 الإحالات والسحب": admin_referrals, "🟨 🏆 الشهادات": admin_certs,
+    "🟨 📊 التقارير": admin_reports,
+    "🟧 💬 محادثات الأعضاء": admin_chat_inbox,
+    "🟧 🎫 الدعم الفني": admin_tickets, "🟥 🛠 أدوات النظام": admin_system,
+    "🟥 🚫 المحظورون": banned_list_view, "🟥 🛡 المشرفون": admin_supervisors,
+    "🟨 🧾 سجل العمليات": admin_auditlog, "🟩 🎟 الكوبونات": admin_coupons,
+    "🟧 ❓ الأسئلة الشائعة": admin_faq, "🟨 🏁 المسابقات": admin_competitions,
+    "🟥 🛡️ فتح خزنة النسخ الاحتياطي": backup_panel_view,
     # أسماء إنجليزية (اختيارية) لنفس الأقسام
     "👥 Students": admin_students, "🎓 Instructors": admin_instructors,
     "📚 Courses": admin_courses, "✅ Approvals": admin_pending_courses,
@@ -12587,14 +12512,14 @@ ADMIN_ACTIONS = {
 
 # خريطة صلاحيات أقسام لوحة الإدارة (المدير الكامل يملك الجميع؛ المشرف حسب مفتاحه)
 PERM_SECTIONS = {
-    "👤 المستخدمون": "students", "👥 الطلاب": "students", "🚫 المحظورون": "students", "🔍": "students",
-    "🎓 المدربون": "instructors", "📚 إدارة الدورات": "courses", "✅ اعتماد الدورات": "courses",
-    "📝 الاختبارات": "exams", "💳 المدفوعات": "payments", "⚙️ إعدادات الدفع": "payments",
-    "💼 الاشتراكات": "payments", "🎁 الإحالات والسحب": "payments", "🏆 الشهادات": "certs",
-    "📊 التقارير": "reports", "📚 المكتبة": "library", "🎫 الدعم الفني": "tickets",
-    "🧾 سجل العمليات": "audit", "🎟 الكوبونات": "coupons", "❓ الأسئلة الشائعة": "faq",
-    "🏁 المسابقات": "competitions", "🛡 المشرفون": "supervisors", "🛠 أدوات النظام": "system",
-    "🛡️ النسخ الاحتياطي والاستعادة": "system", "🛡️ فتح خزنة النسخ الاحتياطي": "system",
+    "🟦 👤 المستخدمون": "students", "🟦 👥 الطلاب": "students", "🟥 🚫 المحظورون": "students", "🔍": "students",
+    "🟦 🎓 المدربون": "instructors", "🟪 📚 إدارة الدورات": "courses", "🟪 ✅ اعتماد الدورات": "courses",
+    "🟦 📝 الاختبارات": "exams", "🟩 💳 المدفوعات": "payments", "🟩 ⚙️ إعدادات الدفع": "payments",
+    "🟩 💼 الاشتراكات": "payments", "🟩 🎁 الإحالات والسحب": "payments", "🟨 🏆 الشهادات": "certs",
+    "🟨 📊 التقارير": "reports", "🟪 📚 المكتبة": "library", "🟧 🎫 الدعم الفني": "tickets",
+    "🟨 🧾 سجل العمليات": "audit", "🟩 🎟 الكوبونات": "coupons", "🟧 ❓ الأسئلة الشائعة": "faq",
+    "🟨 🏁 المسابقات": "competitions", "🟥 🛡 المشرفون": "supervisors", "🟥 🛠 أدوات النظام": "system",
+    "🟥 🛡️ النسخ الاحتياطي والاستعادة": "system", "🟥 🛡️ فتح خزنة النسخ الاحتياطي": "system",
     "👥 Students": "students", "🎓 Instructors": "instructors", "📚 Courses": "courses",
     "✅ Approvals": "courses", "📝 Exams": "exams", "💳 Payments": "payments",
     "⚙️ Pay Settings": "payments", "💼 Memberships": "payments", "🎁 Referrals": "payments",
@@ -12603,9 +12528,9 @@ PERM_SECTIONS = {
 }
 
 INSTRUCTOR_ACTIONS = {
-    "📚 دوراتي": ins_courses, "📝 اختباراتي": ins_exams,
-    "🎥 الفصول المباشرة": ins_lives, "🗓 افتتاح حضور": ins_attend_open,
-    "👥 طلابي": ins_students, "💰 مستحقاتي": wallet_view, "💳 بيانات السحب": ins_payout_info, "⭐ تقييماتي": ins_ratings,
+    "🟪 📚 دوراتي": ins_courses, "🟦 📝 اختباراتي": ins_exams,
+    "🟦 🎥 الفصول المباشرة": ins_lives, "🟦 🗓 افتتاح حضور": ins_attend_open,
+    "🟦 👥 طلابي": ins_students, "🟩 💰 مستحقاتي": wallet_view, "🟩 💳 بيانات السحب": ins_payout_info, "🟨 ⭐ تقييماتي": ins_ratings,
     "📚 My Courses": ins_courses, "📝 My Exams": ins_exams,
     "🎥 Live Classes": ins_lives, "🗓 Open Attendance": ins_attend_open,
     "👥 My Students": ins_students, "💰 My Dues": wallet_view, "💳 Payout Method": ins_payout_info, "⭐ My Ratings": ins_ratings,
@@ -12631,7 +12556,7 @@ def _menu_keyboard_for(uid, s):
             if allowed:
                 rows.append([label])
         if not rows:
-            rows = [["☎️ التواصل مع الإدارة"]]
+            rows = [["🟧 ☎️ التواصل مع الإدارة"]]
         return ReplyKeyboardMarkup(rows, resize_keyboard=True)
     if r == "student":
         return student_kb(lang, "student")
@@ -12657,9 +12582,9 @@ async def menu_handler(update: Update, context: ContextTypes.DEFAULT_TYPE):
     # حد الاستخدام (حماية من الإغراق)
     if not rate_ok(uid):
         return
-    if text == "🔐 الخزنة السيادية" and is_admin(uid):
+    if text == "🟥 🔐 الخزنة السيادية" and is_admin(uid):
         await vault_entry(update, context); return
-    if text == "📥 تراخيص التنزيل" and is_admin(uid):
+    if text == "🟩 📥 تراخيص التنزيل" and is_admin(uid):
         rows=q("SELECT r.id,s.full_name,c.title FROM course_download_requests r JOIN students s ON s.id=r.student_id JOIN courses c ON c.id=r.course_id WHERE r.status='pending' ORDER BY r.id DESC LIMIT 30",fetch="all")
         kb=[[InlineKeyboardButton(f"#{r['id']} · {r['full_name'][:14]} · {r['title'][:18]}",callback_data=f"dladmin:{r['id']}")] for r in rows]
         kb.insert(0,[InlineKeyboardButton("⚙️ تهيئة الترخيص من صفحة الدورة",callback_data="noop")])
@@ -12744,7 +12669,7 @@ async def menu_handler(update: Update, context: ContextTypes.DEFAULT_TYPE):
         return
     r = role_of(uid)
     is_supervisor = bool(s and s["role"] == "supervisor")
-    if text in ("🖥 تشغيل الأكاديمية", "🖥 System Control") and r == "admin":
+    if text in ("🟥 🖥 تشغيل الأكاديمية", "🖥 System Control") and r == "admin":
         await ops_command(update, context)
         return
     # 5) أزرار لوحة الإدارة (للمدير والمشرف فقط — الطالب يمر للأزرار الطلابية)
@@ -12804,7 +12729,7 @@ async def menu_handler(update: Update, context: ContextTypes.DEFAULT_TYPE):
     # 8) زائر غير مسجل
     name = get_setting("bot_name", DEFAULT_BOT_NAME)
     await msg.reply_text(
-        f"🎓 أهلاً بك في {name}!\nللانضمام اضغط «📝 التسجيل» 👇",
+        f"🎓 أهلاً بك في {name}!\nللانضمام اضغط «🟪 📝 التسجيل» 👇",
         reply_markup=REGISTER_KB)
 
 # ------------------------- موجّه الأزرار الشفافة -------------------------
@@ -12858,7 +12783,7 @@ async def vault_entry(update, context):
     configured=bool(get_setting("vault_password_hash",""))
     if not configured:
         context.user_data["vault_wait_new_password"]=True
-        await update.effective_message.reply_text("🔐 الخزنة السيادية\n\nلم تُنشأ كلمة مرور مستقلة بعد. أرسل كلمة مرور قوية من 12 حرفاً على الأقل. لا تستخدم كلمة مرور حساب تيليجرام.")
+        await update.effective_message.reply_text("🟥 🔐 الخزنة السيادية\n\nلم تُنشأ كلمة مرور مستقلة بعد. أرسل كلمة مرور قوية من 12 حرفاً على الأقل. لا تستخدم كلمة مرور حساب تيليجرام.")
         return
     context.user_data["vault_wait_password"]=True
     await update.effective_message.reply_text("🔒 منطقة محظورة\nأدخل كلمة مرور الخزنة المستقلة للمتابعة:", reply_markup=ReplyKeyboardMarkup([["إلغاء"]],resize_keyboard=True,one_time_keyboard=True))
@@ -13616,7 +13541,7 @@ async def maintenance_job(context: ContextTypes.DEFAULT_TYPE):
             st = student_by_id(sub["student_id"])
             if st:
                 await notify(context.bot, st["telegram_id"],
-                       "ℹ️ انتهت صلاحية اشتراكك وأُوقفت مزاياه.\nللمتابعة جدّد من «⭐ الاشتراكات».")
+                       "ℹ️ انتهت صلاحية اشتراكك وأُوقفت مزاياه.\nللمتابعة جدّد من «🟩 ⭐ الاشتراكات».")
         # تذكير قبل الانتهاء بثلاثة أيام
         limit = (datetime.now() + timedelta(days=3)).strftime(TS_FMT)
         rows = q("""SELECT * FROM subscriptions WHERE status='active' AND reminded=0
@@ -13626,7 +13551,7 @@ async def maintenance_job(context: ContextTypes.DEFAULT_TYPE):
             if st:
                 await notify(context.bot, st["telegram_id"],
                        f"🔔 اشتراكك ينتهي قريباً ({sub['expires_at'][:16]}).\n"
-                       "جدّد الآن من «⭐ الاشتراكات» لعدم انقطاع مزاياك.")
+                       "جدّد الآن من «🟩 ⭐ الاشتراكات» لعدم انقطاع مزاياك.")
             q("UPDATE subscriptions SET reminded=1 WHERE id=?", (sub["id"],))
         # ترقية المكافآت بعد مدة التأمين
         try:
@@ -13641,7 +13566,7 @@ async def maintenance_job(context: ContextTypes.DEFAULT_TYPE):
             st = student_by_id(w["student_id"])
             if st:
                 await notify(context.bot, st["telegram_id"],
-                       f"💰 أصبحت مكافأتك ({fmt_amt(w['amount'])} {w['currency']}) متاحة للسحب من «💼 محفظتي».")
+                       f"💰 أصبحت مكافأتك ({fmt_amt(w['amount'])} {w['currency']}) متاحة للسحب من «🟩 💼 محفظتي».")
         if rows:
             log.info("رُقّيت %d مكافأة إلى الحالة المتاحة", len(rows))
     except Exception:
