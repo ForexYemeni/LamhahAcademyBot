@@ -54,7 +54,7 @@ from telegram.ext import (Defaults, Application, CommandHandler, MessageHandler,
 
 # ---------------------------------------------------------------------
 # إصدار لمحة 13.6 — تجربة التعلم الفاخرة + خزنة النسخ الاحتياطي والاستعادة
-VERSION = "13.6.0"
+VERSION = "13.7.0"
 # الإعدادات العامة (متغيرات البيئة)
 # ---------------------------------------------------------------------
 TOKEN = (os.getenv("BOT_TOKEN") or "").strip().replace("\r", "").replace("\n", "")
@@ -70,6 +70,7 @@ _DATA_ROOT = os.path.abspath(os.path.expanduser(
 ))
 DB = os.path.abspath(os.path.expanduser(_CONFIGURED_DB)) if _CONFIGURED_DB else os.path.join(_DATA_ROOT, "lamhah_v12.db")
 BACKUP_DIR = os.getenv("LAMHAH_BACKUP_DIR", os.path.join(_DATA_ROOT, "backups"))
+BACKUP_LAST_ERROR = ""  # سبب آخر فشل للنسخة الاحتياطية — يظهر للمدير بدل رسالة غامضة
 LOG_FILE = os.getenv("LAMHAH_LOG", os.path.join(_DATA_ROOT, "logs", "lamhah.log"))
 CERT_DIR = os.getenv("LAMHAH_CERT_DIR", os.path.join(_DATA_ROOT, "certs"))
 PERSIST_FILE = os.getenv("LAMHAH_PERSIST", os.path.join(_DATA_ROOT, "lamhah_persistence.pickle"))
@@ -473,11 +474,18 @@ def _pg_restore_json(path):
 def backup_db(reason="auto"):
     """نسخة احتياطية متسقة: JSON لقطة كاملة في PostgreSQL، وملف SQLite عبر Backup API محلياً."""
     if POSTGRES_MODE:
-        try:
-            return _pg_backup_json(reason)
-        except Exception as exc:
-            log.exception("تعذر إنشاء نسخة PostgreSQL الاحتياطية: %s", exc)
-            return None
+        global BACKUP_LAST_ERROR
+        last_err = None
+        for attempt in (1, 2):
+            try:
+                out = _pg_backup_json(reason)
+                BACKUP_LAST_ERROR = ""
+                return out
+            except Exception as exc:
+                last_err = exc
+                log.exception("تعذر إنشاء نسخة PostgreSQL الاحتياطية (محاولة %d/2): %s", attempt, exc)
+        BACKUP_LAST_ERROR = f"{type(last_err).__name__}: {last_err}"[:200]
+        return None
     if not os.path.exists(DB):
         return None
     os.makedirs(BACKUP_DIR, exist_ok=True)
@@ -1539,45 +1547,128 @@ ELITE_THIN_RULE = "┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄"
 BRAND_LOGO_PATH = os.path.join(APP_ROOT, "assets", "lamhah_official_logo.jpg")
 
 
+class EliteHTML(str):
+    """بطاقة HTML فاخرة — نقاط الإرسال المركزية (send_branded_panel/swap/send_long)
+    تكتشفها تلقائياً وترسلها بصيغة ParseMode.HTML دون تعديل مواضع الاستدعاء."""
+    def __new__(cls, text, banner_title="", banner_subtitle=""):
+        obj = super().__new__(cls, text)
+        obj.banner_title = banner_title
+        obj.banner_subtitle = banner_subtitle
+        return obj
+
+
 def elite_card(title, subtitle="", facts=None, body=None, footer=""):
-    """بطاقة نصية بهرم بصري ثابت: هوية، عنوان، تفاصيل، إرشادات، تذييل."""
-    lines = [ELITE_BRAND, ELITE_RULE, f"◆  {title}"]
+    """بطاقة HTML فاخرة: علامة ذهبية، عنوان غامق، صندوق حقائق blockquote، تذييل.
+    كل المحتوى الديناميكي يمر عبر esc() — آمنة ضد كسر تحليل HTML بالبناء."""
+    parts = ["✦ <b>L A M H A H  E L I T E</b> ✦",
+             ELITE_RULE,
+             f"◆ <b>{ui.esc(title)}</b>"]
     if subtitle:
-        lines.extend([str(subtitle), ELITE_THIN_RULE])
-    if facts:
-        lines.extend(["", "▎ ملخص المساحة"])
-        lines.extend([f"  {item}" for item in facts if item])
+        parts.append(f"<i>{ui.esc(subtitle)}</i>")
+    rows = [str(f) for f in (facts or []) if f]
+    if rows:
+        parts.append("<blockquote>" + "\n".join(ui.esc(r) for r in rows) + "</blockquote>")
     if body:
-        if isinstance(body, str):
-            body = [body]
-        clean_body = [str(x) for x in body if x]
-        if clean_body:
-            lines.extend(["", "▎ إرشادات"])
-            lines.extend([f"• {item}" for item in clean_body])
+        items = [body] if isinstance(body, str) else body
+        clean = [str(x) for x in items if x]
+        if clean:
+            parts.append("▎ <b>إرشادات</b>")
+            parts.append("\n".join("✧ " + ui.esc(x) for x in clean))
     if footer:
-        lines.extend(["", ELITE_RULE, f"✧ {footer}"])
-    return "\n".join(lines)
+        parts.append(ELITE_RULE + "\n<i>" + ui.esc(footer) + "</i>")
+    return EliteHTML("\n".join(parts), banner_title=str(title or ""), banner_subtitle=str(subtitle or ""))
 
 
 def elite_stat(label, value, icon="✦"):
+    """سطر حقائق نصي — يعمل في البطاقات HTML وفي النص العادي على السواء."""
     return f"{icon}  {label}  │  {value}"
 
 
-async def send_branded_panel(target, caption, keyboard=None):
-    """إظهار شعار الأكاديمية الحقيقي أعلى لوحات البداية مع fallback آمن."""
+_BANNER_CACHE = {}
+
+def build_luxury_banner(title, subtitle=""):
+    """بانر مصور فاخر: خلفية داكنة متدرجة، إطار ذهبي مزدوج، الشعار الرسمي،
+    العنوان بخط أميري مع تشكيل عربي سليم. يُبنى مرة واحدة ويُخزَّن في data/banners."""
     try:
+        from PIL import Image, ImageDraw, ImageFont
+    except Exception:
+        return None
+    key = (str(title or ""), str(subtitle or ""))
+    if key in _BANNER_CACHE and os.path.isfile(_BANNER_CACHE[key]):
+        return _BANNER_CACHE[key]
+    try:
+        W, H = 1200, 630
+        img = Image.new("RGB", (W, H), (10, 13, 26))
+        d = ImageDraw.Draw(img)
+        for y in range(H):
+            t = y / H
+            d.line([(0, y), (W, y)], fill=(int(10 + 16 * t), int(13 + 18 * t), int(26 + 30 * t)))
+        GOLD, GOLD_DIM, CREAM = (212, 175, 55), (150, 126, 60), (241, 236, 220)
+        d.rectangle([22, 22, W - 22, H - 22], outline=GOLD, width=4)
+        d.rectangle([34, 34, W - 34, H - 34], outline=GOLD_DIM, width=2)
+        for cx, cy in ((22, 22), (W - 22, 22), (22, H - 22), (W - 22, H - 22)):
+            d.text((cx, cy), "✦", font=None, fill=GOLD, anchor="mm") if False else None
+        font_title = ImageFont.truetype(os.path.join(APP_ROOT, "fonts", "Amiri-Regular.ttf"), 84)
+        font_sub = ImageFont.truetype(os.path.join(APP_ROOT, "fonts", "Amiri-Regular.ttf"), 44)
+        font_brand = ImageFont.truetype(os.path.join(APP_ROOT, "fonts", "Amiri-Regular.ttf"), 34)
+        # الشعار الرسمي أعلى البانر (إن وجد)
+        top_y = 96
         if os.path.isfile(BRAND_LOGO_PATH):
-            with open(BRAND_LOGO_PATH, "rb") as logo:
-                return await target.reply_photo(
-                    photo=logo, caption=str(caption or "")[:1024],
-                    reply_markup=keyboard)
+            try:
+                lg = Image.open(BRAND_LOGO_PATH).convert("RGBA")
+                scale = min(230 / lg.height, 460 / lg.width)
+                lg = lg.resize((max(1, int(lg.width * scale)), max(1, int(lg.height * scale))))
+                img.paste(lg, ((W - lg.width) // 2, 58), lg)
+                top_y = 58 + lg.height + 34
+            except Exception:
+                pass
+        d.line([(W * 0.30, top_y - 16), (W * 0.70, top_y - 16)], fill=GOLD_DIM, width=2)
+        d.text((W / 2, top_y + 56), _certificate_arabic(str(title or "")),
+               font=font_title, fill=CREAM, anchor="mm")
+        if subtitle:
+            d.text((W / 2, top_y + 158), _certificate_arabic(str(subtitle)),
+                   font=font_sub, fill=GOLD, anchor="mm")
+        d.text((W / 2, H - 66), "✦  L A M H A H  E L I T E  ✦",
+               font=font_brand, fill=GOLD_DIM, anchor="mm")
+        out_dir = os.path.join(_DATA_ROOT, "banners")
+        os.makedirs(out_dir, exist_ok=True)
+        import hashlib as _h
+        out = os.path.join(out_dir, "banner_" + _h.md5(("|".join(key)).encode()).hexdigest()[:12] + ".png")
+        img.save(out, "PNG")
+        _BANNER_CACHE[key] = out
+        return out
     except Exception as exc:
-        log.warning("تعذر إظهار شعار لمحة في لوحة البداية: %s", exc)
-    return await target.reply_text(caption, reply_markup=keyboard)
+        log.warning("تعذر توليد البانر الفاخر: %s", exc)
+        return None
+
+
+async def send_branded_panel(target, caption, keyboard=None):
+    """لوحات البداية: بانر فاخر مصور للبطاقات HTML، والشعار الرسمي كاحتياط،
+    والنص البطاقي كامل (ينقسم تلقائياً إن تجاوز حد 1024 حرفاً للتعليق)."""
+    is_html = isinstance(caption, EliteHTML)
+    pm = ParseMode.HTML if is_html else None
+    text = str(caption or "")
+    photo = None
+    if is_html:
+        photo = build_luxury_banner(caption.banner_title, caption.banner_subtitle) or BRAND_LOGO_PATH
+    if photo and os.path.isfile(photo):
+        try:
+            if len(text) <= 1000:
+                return await target.reply_photo(photo=photo, caption=text,
+                                                parse_mode=pm, reply_markup=keyboard)
+            await target.reply_photo(photo=photo, parse_mode=pm)
+            return await target.reply_text(text, parse_mode=pm, reply_markup=keyboard)
+        except Exception as exc:
+            log.warning("تعذر إظهار لوحة لمحة المصورة: %s", exc)
+    return await target.reply_text(text, parse_mode=pm, reply_markup=keyboard)
 
 
 async def send_long(target, chat_id, text, kb=None):
     """إرسال نص طويل مقسّماً على عدة رسائل (حد تيليجرام 4096)."""
+    if isinstance(text, EliteHTML):
+        return await send_branded_panel(target, text, kb) if hasattr(target, "reply_photo") \
+            else await target.send_message(chat_id=chat_id, text=str(text),
+                                           parse_mode=ParseMode.HTML, reply_markup=kb)
     text = text or ""
     chunks = [text[i:i + TG_LIMIT] for i in range(0, len(text), TG_LIMIT)] or [""]
     last = None
@@ -1592,6 +1683,8 @@ async def send_long(target, chat_id, text, kb=None):
 
 async def swap(q_cb, text, kb=None, parse_mode=None):
     """تبديل شاشة القوائم: حذف الرسالة القديمة وإرسال الجديدة."""
+    if parse_mode is None and isinstance(text, EliteHTML):
+        parse_mode = ParseMode.HTML  # البطاقات الفاخرة تُرسل HTML تلقائياً
     try:
         await q_cb.message.delete()
     except Exception:
@@ -2817,7 +2910,7 @@ async def lesson_complete_cb(update: Update, context: ContextTypes.DEFAULT_TYPE)
             [elite_stat("نسبة الإنجاز", "100%", "✓"), elite_stat("الدروس", f"{done}/{total}", "▤"),
              elite_stat("الحالة", "مكتملة", "◆")],
             ["أحسنت! لقد أتممت جميع الدروس المطلوبة."],
-            "LAMHAH ACADEMY • LEARNING COMPLETED"),
+            "LAMHAH ACADEMY • LEARNING COMPLETED", parse_mode=ParseMode.HTML),
             reply_markup=InlineKeyboardMarkup(cert_rows))
     else:
         await qry.message.reply_text(f"✅ أُكمل الدرس بنجاح.\nتقدمك الفعلي في الدورة: {done}/{total} ({pct}%).")
@@ -3793,7 +3886,7 @@ async def refpayout_start_cb(update: Update, context: ContextTypes.DEFAULT_TYPE)
     await qry.message.reply_text(elite_card("طريقة السحب", "اختر وسيلة الاستلام المتاحة",
         [elite_stat("الخطوة", "1 من 3", "◆")],
         ["اختر محفظتك أو وسيلة التحويل من الأزرار التالية."],
-        "LAMHAH ACADEMY • PAYOUT SETTINGS"), reply_markup=InlineKeyboardMarkup(kb))
+        "LAMHAH ACADEMY • PAYOUT SETTINGS", parse_mode=ParseMode.HTML), reply_markup=InlineKeyboardMarkup(kb))
 
 async def refpayout_provider_cb(update: Update, context: ContextTypes.DEFAULT_TYPE):
     qry = update.callback_query
@@ -12594,7 +12687,7 @@ async def menu_handler(update: Update, context: ContextTypes.DEFAULT_TYPE):
                         "limit": "أدخل عدداً صحيحاً من 1 إلى 100 تنزيل."}
             await msg.reply_text(elite_card("القيمة غير صالحة", f"لم يتم تغيير {labels.get(field, 'الإعداد')}.",
                 [elite_stat("الدورة", course_by_id(cid)["title"][:40] if course_by_id(cid) else "غير متاحة", "📚")],
-                [guidance.get(field, "أعد المحاولة."), "لم يتم حفظ أي تغيير بعد."], "LAMHAH ELITE  •  VALIDATION"))
+                [guidance.get(field, "أعد المحاولة."), "لم يتم حفظ أي تغيير بعد."], "LAMHAH ELITE  •  VALIDATION", parse_mode=ParseMode.HTML))
         return
     if text == "🔙 لوحة الإدارة" and is_admin(uid):
         await admin_panel_msg(update, context)
@@ -12809,7 +12902,7 @@ async def vault_dashboard(update, context):
       "✦ حذف انتقائي للدورات والشهادات والمستخدمين.",
       "✦ تصفير شامل للبيانات التعليمية مع الاحتفاظ بالمدير والإعدادات ووسائل الدفع وكلمة مرور الخزنة.",
       "✦ نسخة احتياطية إلزامية، وتأكيدان قبل العمليات النهائية.",
-      "✦ تنتهي الجلسة تلقائياً بعد خمس دقائق."],"LAMHAH • RESTRICTED OPERATIONS"),reply_markup=kb)
+      "✦ تنتهي الجلسة تلقائياً بعد خمس دقائق."],"LAMHAH • RESTRICTED OPERATIONS", parse_mode=ParseMode.HTML),reply_markup=kb)
 
 async def vault_cb(update, context):
     qy=update.callback_query; uid=qy.from_user.id; data=qy.data.split(":",1)[1] if ":" in qy.data else ""
@@ -12837,7 +12930,7 @@ async def vault_cb(update, context):
     if data.startswith("confirmall:"):
         kind=data.split(":",1)[1]
         backup=backup_db("vault_before_bulk_delete")
-        if not backup: await qy.message.reply_text("تعذر إنشاء نسخة احتياطية؛ أُلغي الحذف."); return
+        if not backup: await qy.message.reply_text("تعذر إنشاء نسخة احتياطية" + (f" (السبب: {BACKUP_LAST_ERROR})" if BACKUP_LAST_ERROR else "") + "؛ أُلغي الحذف."); return
         try:
             if kind=="courses":
                 ids=[r[0] for r in q("SELECT id FROM courses",fetch="all")]
@@ -12865,7 +12958,7 @@ async def vault_cb(update, context):
     if data.startswith("confirm:"):
         _,kind,sid=data.split(":"); sid=int(sid)
         backup=backup_db("vault_before_delete")
-        if not backup: await qy.message.reply_text("تعذر إنشاء نسخة احتياطية؛ أُلغيت العملية."); return
+        if not backup: await qy.message.reply_text("تعذر إنشاء نسخة احتياطية" + (f" (السبب: {BACKUP_LAST_ERROR})" if BACKUP_LAST_ERROR else "") + "؛ أُلغيت العملية."); return
         try:
             if kind=="courses": _delete_course_safely(sid)
             elif kind=="users": _delete_student_safely(sid)
@@ -12887,7 +12980,7 @@ async def vault_cb(update, context):
         await qy.message.reply_text("⚠️ تصفير شامل: حذف كل الطلاب والمدربين والدورات والدروس والوحدات والاختبارات والنتائج والشهادات والاشتراكات والمحافظ والحضور والطلبات والسجلات التعليمية. سيبقى المدير الرئيسي وإعدادات البوت ووسائل الدفع وكلمة مرور الخزنة. لا يمكن التراجع إلا باستعادة النسخة الاحتياطية. هل تؤكد؟",reply_markup=kb); return
     if data=="reset_confirm":
         backup=backup_db("vault_before_full_academy_reset")
-        if not backup: await qy.message.reply_text("تعذر إنشاء نسخة احتياطية سليمة؛ لم يتم التصفير."); return
+        if not backup: await qy.message.reply_text("تعذر إنشاء نسخة احتياطية سليمة" + (f" (السبب: {BACKUP_LAST_ERROR})" if BACKUP_LAST_ERROR else "") + "؛ لم يتم التصفير — جرب مرة أخرى أو راجع السجلات."); return
         try:
             con=sqlite3.connect(DB,timeout=60); con.execute("PRAGMA foreign_keys=ON"); con.execute("BEGIN IMMEDIATE"); con.execute("PRAGMA defer_foreign_keys=ON")
             tables=[r[0] for r in con.execute("SELECT name FROM sqlite_master WHERE type='table' AND name NOT LIKE 'sqlite_%'")]
@@ -12955,7 +13048,7 @@ async def download_request_cb(update, context):
     for m in methods: lines.append(f"• {m['method_name']}: {m['payment_details']}")
     lines += ["","بعد التحويل أرسل صورة الإيصال أو ملف PDF، أو اكتب رقم العملية/مرجع التحويل هنا لإكمال الطلب."]
     context.user_data["dl_wait_reference"]=req["id"]
-    await qy.message.reply_text(elite_card("اتفاقية ترخيص التنزيل","مراجعة مالية قبل فتح التنزيل",[],lines,"LAMHAH • LICENSED DOWNLOAD"))
+    await qy.message.reply_text(elite_card("اتفاقية ترخيص التنزيل","مراجعة مالية قبل فتح التنزيل",[],lines,"LAMHAH • LICENSED DOWNLOAD", parse_mode=ParseMode.HTML))
 
 async def download_reference_input(update,context):
     rid=context.user_data.pop("dl_wait_reference",None); ref=(update.message.text or "").strip()
@@ -13438,12 +13531,19 @@ async def cb_router(update: Update, context: ContextTypes.DEFAULT_TYPE):
                 return
             try:
                 await fn(update, context)
-            except Exception:
+            except Exception as exc:
                 log.exception("خطأ في معالجة الزر %s", data)
+                detail = f"{type(exc).__name__}: {exc}"[:180]
+                msg = "⚠️ تعذر تنفيذ العملية"
+                if is_admin(qry.from_user.id):
+                    msg += f"\nسبب الخطأ: {ui.esc(detail)}\nأعد المحاولة، وإن تكرر أرسل هذه الرسالة للدعم."
                 try:
-                    await qry.answer("حدث خطأ غير متوقع، حاول مجدداً", show_alert=True)
+                    await qry.answer(msg, show_alert=True)
                 except Exception:
-                    pass
+                    try:
+                        await qry.message.reply_text(msg)
+                    except Exception:
+                        pass
             return
     try:
         await qry.answer()
