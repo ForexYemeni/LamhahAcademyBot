@@ -74,7 +74,8 @@ if [ ! -f "$STAGE/lamhah_academy.py" ]; then
 fi
 
 # --- حارس النسخة: منع الرجوع للخلف ---
-ver_of() { sed -n 's/^VERSION = "\([^"]*\)".*/\1/p' "$1" 2>/dev/null | head -1; }
+# آمنة دائماً: ملف مفقود أو مستودع فارغ → إخراج فارغ دون أي انهيار
+ver_of() { [ -f "$1" ] && sed -n 's/^VERSION = "\([^"]*\)".*/\1/p' "$1" 2>/dev/null | head -1 || true; }
 STAGE_VER="$(ver_of "$STAGE/lamhah_academy.py")"
 REPO_VER="$(ver_of "$REPO/lamhah_academy.py")"
 if [ -n "$STAGE_VER" ] && [ -n "$REPO_VER" ]; then
