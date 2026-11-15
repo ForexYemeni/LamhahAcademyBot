@@ -116,7 +116,13 @@ echo "تمت مزامنة الحزمة V$STAGE_VER فوق البوت ($REPO، ف
 # --- الرفع إلى GitHub ---
 git add -A
 if git diff --cached --quiet; then
-  echo "لا تغييرات جديدة — الحزمة مطابقة لآخر نسخة مرفوعة."
+  # حتى بدون تغييرات: إن كان الدفع السابق قد فشل (الإصدار المحلي متقدم عن GitHub) أعد المحاولة
+  if git rev-parse "origin/$BRANCH" >/dev/null 2>&1 && [ "$(git rev-parse HEAD)" = "$(git rev-parse "origin/$BRANCH")" ]; then
+    echo "لا تغييرات جديدة — الحزمة مطابقة لآخر نسخة مرفوعة."
+  else
+    git push -q origin "$BRANCH"
+    echo "أُكمل الدفع المعلّق إلى GitHub (فرع $BRANCH) ✓"
+  fi
 else
   git commit -q -m "تحديث عبر الترمكس: V$STAGE_VER — $(date +%Y-%m-%d_%H:%M)"
   git push -q origin "$BRANCH"
