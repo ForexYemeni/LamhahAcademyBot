@@ -14,7 +14,7 @@ import json
 import types
 import contextlib
 
-BASE = "/home/z/my-project/work/LAMHAH_ACADEMY_PG"
+BASE = os.getenv("LAMHAH_SRC_DIR", "/home/z/my-project/work/LAMHAH_ACADEMY_PG")
 sys.path.insert(0, BASE)
 # الأسرار لا تُكتب في ملفات المشروع أبداً: DATABASE_URL من بيئة التشغيل فقط.
 if not (os.getenv("DATABASE_URL") or "").strip():

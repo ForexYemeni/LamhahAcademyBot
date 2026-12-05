@@ -67,9 +67,14 @@ TMP="$(mktemp -d)"
 trap 'rm -rf "$TMP"' EXIT
 unzip -oq "$ZIP_PATH" -d "$TMP"
 STAGE="$TMP/$PKG_DIR_NAME"
+# حزم FLAT (ملفات الحزمة بجذرها مباشرة مثل LAMHAH_V14*_UPLOAD_FLAT.zip)
+# صالحة تماماً: نعتبر جذر الحزمة نفسه هو مرحلة المزامنة.
+if [ ! -f "$STAGE/lamhah_academy.py" ] && [ -f "$TMP/lamhah_academy.py" ] && [ -f "$TMP/main.py" ]; then
+  STAGE="$TMP"
+fi
 if [ ! -f "$STAGE/lamhah_academy.py" ]; then
   msg "الملف المختار ليس حزمة لمحة"
-  echo "اختر ملف LAMHAH_ACADEMY_V*.zip من المُلقط."
+  echo "اختر ملف LAMHAH_ACADEMY_V*.zip أو LAMHAH_V*_UPLOAD_FLAT.zip من المُلقط."
   exit 1
 fi
 

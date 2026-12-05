@@ -15,6 +15,8 @@ INSERT INTO academy_settings(setting_key, setting_value) VALUES('currency_name',
     ON CONFLICT (setting_key) DO NOTHING;
 INSERT INTO academy_settings(setting_key, setting_value) VALUES('exam_show_answers', '1')
     ON CONFLICT (setting_key) DO NOTHING;
+INSERT INTO academy_settings(setting_key, setting_value) VALUES('exam_retake_fee', '0')
+    ON CONFLICT (setting_key) DO NOTHING;
 INSERT INTO academy_settings(setting_key, setting_value) VALUES('instructor_share', '50')
     ON CONFLICT (setting_key) DO NOTHING;
 INSERT INTO academy_settings(setting_key, setting_value) VALUES('m5_legacy_quiz', '1')
@@ -82,5 +84,16 @@ INSERT INTO payment_methods(method_key, method_name, payment_details, enabled, u
 INSERT INTO payment_methods(method_key, method_name, payment_details, enabled, updated_at)
     VALUES('usdt_solana', 'USDT — Solana', '', 0, '2026-11-15 17:21')
     ON CONFLICT (method_key) DO NOTHING;
+
+-- ---------- إعدادات V15.0.0 الافتراضية ----------
+INSERT INTO academy_settings(setting_key, setting_value)
+    VALUES('coupon_max_percent', '50')
+    ON CONFLICT (setting_key) DO NOTHING;
+INSERT INTO academy_settings(setting_key, setting_value)
+    VALUES('retake_referral_enabled', '1')
+    ON CONFLICT (setting_key) DO NOTHING;
+INSERT INTO academy_settings(setting_key, setting_value)
+    VALUES('retake_referral_target', '10')
+    ON CONFLICT (setting_key) DO NOTHING;
 
 COMMIT;

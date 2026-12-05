@@ -459,7 +459,61 @@ def restore_db_from_json(db_json_path: str, schema: str = "public",
             unknown = set(tables) - live_tables
             if unknown and schema == "public":
                 raise RuntimeError("المخطط لا يطابق اللقطة: " + ", ".join(sorted(unknown)))
-            for t in sorted(live_tables):
+            # حذف بترتيب آمن محسوب من قيود القاعدة نفسها (الأبناء قبل الآباء):
+            # نفس علاج التصفير الجذري — المخططات المزوّدة بقيود فورية غير قابلة للتأجيل
+            # كانت تفشل في منتصف الحذف بترتيب أبجدي.
+            def _fk_safe_order(tset):
+                deps = {t: set() for t in tset}
+                try:
+                    cur.execute(
+                        "SELECT tc.table_name AS child, ccu.table_name AS parent "
+                        "FROM information_schema.table_constraints tc "
+                        "JOIN information_schema.constraint_column_usage ccu "
+                        "ON ccu.constraint_name=tc.constraint_name AND ccu.constraint_schema=tc.constraint_schema "
+                        "WHERE tc.constraint_type='FOREIGN KEY' AND tc.constraint_schema=%s",
+                        (schema,))
+                    for row in cur.fetchall():
+                        child, parent = row[0], row[1]
+                        if child in deps and parent in deps and child != parent:
+                            deps[child].add(parent)
+                except Exception:
+                    pass
+                order, done, remaining = [], set(), list(tset)
+                while remaining:
+                    ready = [t for t in remaining if not (deps[t] - done)]
+                    if not ready:
+                        order.extend(remaining)
+                        break
+                    order.extend(ready)
+                    done.update(ready)
+                    remaining = [t for t in remaining if t not in done]
+                return order
+
+            # V14.8.0 — الاستعادة تمحو جداول النسخة فقط: كانت تحذف كل الجداول
+            # الحية في المخطط ثم تعيد إدخال ما في الملف فقط، فتُدَمّر جداول
+            # أحدث المخطط داخل المعاملة الذرّية نفسها (بيانات حية تُفقد للأبد).
+            # الجداول الحية الزائدة تبقى كما هي، وإن كانت مرتبطة بجداول النسخة
+            # بمفاتيح أجنبية نرفض الاستعادة برسالة واضحة حمايةً من صفوف يتيمة.
+            target_tables = set(tables)
+            extra_tables = live_tables - target_tables
+            if extra_tables and schema == "public":
+                cur.execute(
+                    "SELECT tc.table_name AS child, ccu.table_name AS parent "
+                    "FROM information_schema.table_constraints tc "
+                    "JOIN information_schema.constraint_column_usage ccu "
+                    "ON ccu.constraint_name=tc.constraint_name AND ccu.constraint_schema=tc.constraint_schema "
+                    "WHERE tc.constraint_type='FOREIGN KEY' AND tc.constraint_schema=%s", (schema,))
+                blocking = set()
+                for row in cur.fetchall():
+                    child, parent = row[0], row[1]
+                    if child in extra_tables and parent in target_tables:
+                        blocking.add(f"{child} ← {parent}")
+                if blocking:
+                    raise RuntimeError(
+                        "النسخة أقدم من المخطط الحالي: جداول إضافية ("
+                        + ", ".join(sorted(extra_tables)) + ") مرتبطة بجداول النسخة ("
+                        + ", ".join(sorted(blocking)) + ") — استخدم نسخة بنفس إصدار المخطط لحماية البيانات")
+            for t in _fk_safe_order(live_tables & target_tables):
                 cur.execute(f"DELETE FROM {sq}{q(t)}")
             raw = con.cursor()
             for t, spec in tables.items():

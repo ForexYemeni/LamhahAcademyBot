@@ -15,9 +15,12 @@ cd "$APP_DIR"
 : "${DATABASE_URL:?Set DATABASE_URL to the Supabase Session Pooler URI (secret; never commit it)}"
 export ADMIN_ID="${ADMIN_ID:-6195038575}"
 
-# مسارات التشغيل العابرة (السجلات والشهادات واستمرارية الجلسات).
-# لا قاعدة بيانات هنا: البيانات كلها في Supabase PostgreSQL.
-export LAMHAH_DATA_DIR="${LAMHAH_DATA_DIR:-/tmp/lamhah-runtime}"
+# مسارات التشغيل — V15.0.0: دائمة داخل مجلد التطبيق بدل /tmp العابر.
+# كانت النسخ الاحتياطية والشهادات وحالات الجلسات تُمحى مع كل إعادة تشغيل
+# الحاوية (كانت /tmp تفريغها يعني فقدان سلسلة النسخ المحلية بالكامل).
+# لا قاعدة بيانات هنا: البيانات كلها في Supabase PostgreSQL — وهذا المجلد
+# يحفظ فقط سلسلة أمان النسخ + شهادات PDF + حالة الجلسات.
+export LAMHAH_DATA_DIR="${LAMHAH_DATA_DIR:-$APP_DIR/data/lamhah-runtime}"
 export LAMHAH_BACKUP_DIR="${LAMHAH_BACKUP_DIR:-$LAMHAH_DATA_DIR/backups}"
 export LAMHAH_CERT_DIR="${LAMHAH_CERT_DIR:-$LAMHAH_DATA_DIR/certs}"
 export LAMHAH_PERSIST="${LAMHAH_PERSIST:-$LAMHAH_DATA_DIR/lamhah_persistence.pickle}"
