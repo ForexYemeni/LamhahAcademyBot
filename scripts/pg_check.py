@@ -44,6 +44,7 @@ def main() -> int:
                 tables = {r[0] for r in cur.fetchall()}
                 required = {"students", "courses", "lessons", "enrollments", "certificates",
                             "academy_settings", "payment_requests", "exams", "exam_attempts",
+                            "exam_retake_requests",
                             "subscriptions", "wallet_tx", "notifications", "admin_log",
                             "certificate_requests", "instructor_settings", "schema_migrations"}
                 missing = required - tables

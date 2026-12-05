@@ -25,13 +25,15 @@ class V127CertificateAndRoleTests(unittest.TestCase):
         self.assertNotIn("STUDENT_HOME", block)
 
     def test_student_actions_are_role_gated(self):
-        self.assertIn('if r == "student" and s:', self.source)
-        self.assertIn('if role_of(uid) != "student":', self.source)
+        # V14.8.0: المتقدم ليصبح مدرباً (pending_instructor) يُعامل طالباً كاملاً
+        # في الواجهة حتى القرار — كما يوعد رد الطلب نفسه (علاج الفخ الأسود).
+        self.assertIn('if r == "student" or r == "pending_instructor":', self.source)
+        self.assertIn('role_of(qry.from_user.id) not in ("student", "pending_instructor")', self.source)
         self.assertIn('student_only_prefixes = ("certlist", "certdl:", "certreq:", "crs:", "mods:", "modl:",', self.source)
 
     def test_cached_old_certificate_pdfs_are_rebuilt(self):
         block = self.source.split("async def certdl_cb", 1)[1].split("# ------------------------- المحفظة", 1)[0]
-        self.assertIn("path = build_certificate_pdf", block)
+        self.assertTrue("path = build_certificate_pdf" in block or "asyncio.to_thread(\n        build_certificate_pdf" in block, "certificate rebuild path missing")
         self.assertIn("لا نعيد استخدام PDF مخزّن", self.source)
 
     def test_lesson_navigation_is_sent_after_content(self):

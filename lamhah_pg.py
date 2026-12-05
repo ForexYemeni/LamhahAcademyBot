@@ -44,6 +44,7 @@ ADMIN_ID_DEFAULT = 6195038575
 REQUIRED_TABLES = {
     "students", "courses", "lessons", "enrollments", "certificates",
     "academy_settings", "payment_requests", "exams", "exam_attempts",
+    "exam_retake_requests",
     "subscriptions", "wallet_tx", "notifications", "admin_log",
     "certificate_requests", "instructor_settings", "schema_migrations",
 }
@@ -249,6 +250,10 @@ def translate_sql(sql: str):
         return "SELECT 1 WHERE FALSE", "read", None
 
     # ---------- معاملات صريحة ----------
+    if re.match(r"BEGIN\s+SNAPSHOT\s+REPEATABLE\s+READ\s*;?\s*$", raw, re.I):
+        # V15.0.0 — لقطة قراءة متسقة متكررة: تُنفذ كضبط عزل للمعاملة التي
+        # يفتحها psycopg تلقائياً عند أول عبارة — كل القراءات بعدها من لحظة واحدة.
+        return "SET TRANSACTION ISOLATION LEVEL REPEATABLE READ", "begin", None
     if re.match(r"BEGIN\s*(IMMEDIATE|DEFERRED|EXCLUSIVE)?\s*;?\s*$", raw, re.I):
         return "", "begin", None
     if re.match(r"COMMIT\s*;?\s*$", raw, re.I):
@@ -377,7 +382,15 @@ class Connection:
         import psycopg as _psycopg_module
         self._psycopg = _psycopg_module
         self._pool = pool if pool is not None else get_pool()
-        self._conn = self._pool.getconn()
+        try:
+            self._conn = self._pool.getconn()
+        except Exception as exc:
+            # نفاد الاتصالات أو انتظار طويل = خطأ تشغيل مألوف برسالة عربية واضحة
+            # (كان يُطرح هنا خارج مواضع الترجمة فيصل المستخدم رسالة غريبة)
+            if type(exc).__name__ in ("PoolTimeout", "TimeoutError"):
+                raise _sqlite3.OperationalError(
+                    "اتصالات القاعدة مشغولة حالياً — الأكاديمية تحت ضغط عالٍ لحظياً. أعد المحاولة بعد لحظات.")
+            raise _map_pool_exception(exc)
         self._explicit_tx = False
         self.row_factory = None  # للتوافق: الإسناد مقبول ويُتجاهل (الصفوف هجينة دائماً)
         self.isolation_level = ""
@@ -412,7 +425,9 @@ class Connection:
                     default = row["column_default"]
                     has = (is_identity == "YES") or bool(default and "nextval" in str(default))
         except Exception as exc:  # لا نكسر الكتابة بسبب فشل الاستقصاء
+            # الفشل العابر لا يُخزَّن: فشل لحظي واحد لا يجعل المعيد فارغاً حتى إعادة التشغيل
             log.warning("تعذر استقصاء هوية الجدول %s: %s", table, exc)
+            return has
         _META_CACHE[table] = has
         return has
 
@@ -437,7 +452,15 @@ class Connection:
             return EmptyCursor()
         if kind == "begin":
             # psycopg يفتح المعاملة تلقائياً عند أول عبارة؛ نعلّم فقط.
+            # BEGIN IMMEDIATE في SQLite = قفل كتابة فوري؛ نحاكيه بقفل استشاري
+            # على مستوى المعاملة يمنع سباقات القراءة-ثم-الكتابة بين العمليات.
             self._explicit_tx = True
+            if "IMMEDIATE" in sql.upper() or "EXCLUSIVE" in sql.upper():
+                try:
+                    with self._conn.cursor() as _lock_cur:
+                        _lock_cur.execute("SELECT pg_advisory_xact_lock(918273645)")
+                except Exception as _lock_exc:
+                    log.warning("تعذر اقتناء القفل الاستشاري للمعاملة الفورية: %s", _lock_exc)
             return EmptyCursor()
         if kind == "commit":
             self.commit()
@@ -473,9 +496,21 @@ class Connection:
                 last_exc = exc
                 transient = self._is_transient(exc)
                 in_server_tx = self._conn.info.transaction_status.name != "IDLE"
-                if transient and attempt < MAX_RETRIES and not in_server_tx and not self._explicit_tx:
+                # V14.8.0 — إعادة المحاولة تعمل فعلياً الآن للكتابات المنفردة:
+                # كانت شرطاً IDLE جعلها ميتة إلى الأبد (أي فشل كتابة يترك المعاملة
+                # الضمنية غير IDLE فلا تُعاد المحاولة أبداً ويفشل إجراء الطالب فوراً).
+                # في الاستخدام المنفرد (q()) كل عبارة معاملة قائمة بذاتها — ننظف
+                # حالة المعاملة ثم نعيد المحاولة على اتصال جديد تماماً، وهذا مطابق
+                # دلالياً لإعادة تنفيذ q() كاملة. داخل معاملة صريحة tx() نُمنع —
+                # لأن إعادة عبارة وسط المعاملة تعني فقد ما قبلها دون علم tx().
+                if transient and attempt < MAX_RETRIES and not self._explicit_tx:
                     attempt += 1
                     log.warning("انقطاع عابر في الاتصال (%s) — إعادة المحاولة %d", exc, attempt)
+                    if in_server_tx:
+                        try:
+                            self._conn.rollback()
+                        except Exception:
+                            pass
                     self._reset_connection()
                     continue
                 raise self._map_exception(exc)
@@ -636,21 +671,41 @@ def get_pool():
                 dsn = (os.getenv("DATABASE_URL") or "").strip()
                 if not dsn:
                     raise RuntimeError("DATABASE_URL غير مضبوط — لا يمكن فتح اتصال PostgreSQL.")
-                POOL = ConnectionPool(
+                pool_kwargs = dict(
                     conninfo=dsn,
-                    min_size=1,
-                    max_size=int(os.getenv("LAMHAH_PG_POOL_MAX", "8")),
-                    max_waiting=20,
+                    min_size=2,
+                    # V15.0.0 — المسبح يواجه concurrent_updates: كان 8 اتصالات
+                    # لمعالجات تعمل 32-بالتوازي فيتجمد المستخدم 21+ في السطر.
+                    max_size=int(os.getenv("LAMHAH_PG_POOL_MAX", "32")),
+                    max_waiting=64,
+                    # V15.0.0 — مهلة سحب صريحة قصيرة بدل 30 ثانية صمت ثم خطأ.
+                    timeout=8,
                     open=True,
                     name="lamhah-pool",
+                    # V14.8.0 — Pool صحي: الاتصالات الميتة تُستبدل تلقائياً
+                    # (دورة حياة 30 دقيقة بدل اكتشافها من فشل المستخدم)،
+                    # وأي استعلام معلّق يُقتل بعد 45 ثانية بدل احتكار اتصالاً للأبد.
+                    max_lifetime=1800,
+                    max_idle=600,
                     kwargs={
                         "sslmode": PG_SSLMODE,
                         "connect_timeout": 15,
                         "application_name": "lamhah-bot",
                         "row_factory": dict_row,
+                        "options": "-c statement_timeout=45000",
                     },
                 )
-                log.info("تم تهيئة PostgreSQL ConnectionPool (max=%s)", os.getenv("LAMHAH_PG_POOL_MAX", "8"))
+                # V15.0.0 — فحص صحة الاتصال عند السحب إن تدعمه هذه النسخة من psycopg_pool
+                # (يفحص SELECT 1 قبل تسليم الاتصال بدل أن يفشل المستخدم على اتصال ميت).
+                import inspect as _inspect
+                try:
+                    if "check" in _inspect.signature(ConnectionPool.__init__).parameters:
+                        pool_kwargs["check"] = ConnectionPool.check_connection
+                except (TypeError, ValueError):
+                    pass
+                POOL = ConnectionPool(**pool_kwargs)
+                log.info("تم تهيئة PostgreSQL ConnectionPool (max=%s, check=%s)",
+                         os.getenv("LAMHAH_PG_POOL_MAX", "32"), "check" in pool_kwargs)
     return POOL
 
 
@@ -663,14 +718,71 @@ def connect(database=None, timeout=30, **kwargs):
 
 
 def install() -> bool:
-    """تفعيل وضع PostgreSQL فقط عند ضبط DATABASE_URL صراحة. تُرجع True إن فعّلته."""
+    """تفعيل وضع PostgreSQL فقط عند ضبط DATABASE_URL صراحة. تُرجع True إن فعّلته.
+
+    V14.7.0: رقعة sqlite3.connect العالمية أصبحت قابلة للفك عبر uninstall() —
+    الأصل يُحفظ داخل وحدة sqlite3 نفسها فلا يُفقد مهما أُعيد استيراد lamhah_pg
+    (وهذا يفصل حالات الاختبارات عن بعضها تماماً فلا يلوّث اختبارٌ اختباراً)."""
     dsn = (os.getenv("DATABASE_URL") or "").strip()
     if not dsn:
         return False
     if not dsn.startswith(("postgres://", "postgresql://")):
         raise RuntimeError("DATABASE_URL ليس رابط PostgreSQL صحيحاً.")
+    if not hasattr(_sqlite3, "_lamhah_original_connect"):
+        _sqlite3._lamhah_original_connect = _sqlite3.connect
     _sqlite3.connect = connect
     return True
+
+
+def uninstall() -> None:
+    """فك رقعة sqlite3.connect العالمية واستعادة الأصل SQLite الحقيقي.
+    تستخدمها الاختبارات (conftest) لتقسيم الحالات — وبلا أي أثر إنتاجي:
+    الإنتاج يستدعي install() مرة واحدة عند الإقلاع ولا يستدعي uninstall أبداً."""
+    orig = getattr(_sqlite3, "_lamhah_original_connect", None)
+    if orig is not None:
+        _sqlite3.connect = orig
+        try:
+            delattr(_sqlite3, "_lamhah_original_connect")
+        except Exception:
+            pass
+
+
+def foreign_key_violations(con):
+    """فحص مفاتيح خارجية حقيقي على مستوى القاعدة (بديل PRAGMA foreign_key_check):
+    يقرأ كل قيود المفاتيح من كتالوج القاعدة ويعد الصفوف اليتيمة في كل علاقة.
+    يعيد قائمة (child_table, constraint_name, orphans) — فارغة تعني سلامة كاملة."""
+    violations = []
+    rows = con.execute("""
+        SELECT tc.table_name AS child, kcu.column_name AS child_col,
+               ccu.table_name AS parent, ccu.column_name AS parent_col,
+               tc.constraint_name
+        FROM information_schema.table_constraints tc
+        JOIN information_schema.key_column_usage kcu
+             ON kcu.constraint_name=tc.constraint_name AND kcu.constraint_schema=tc.constraint_schema
+        JOIN information_schema.constraint_column_usage ccu
+             ON ccu.constraint_name=tc.constraint_name AND ccu.constraint_schema=tc.constraint_schema
+        WHERE tc.constraint_type='FOREIGN KEY' AND tc.constraint_schema='public'
+        ORDER BY tc.table_name, tc.constraint_name
+    """, ()).fetchall()
+    for r in rows or []:
+        child, ccol, parent, pcol, cname = (r["child"], r["child_col"], r["parent"],
+                                            r["parent_col"], r["constraint_name"])
+        try:
+            row = con.execute(
+                'SELECT COUNT(*) AS c FROM "{0}" t LEFT JOIN "{1}" p ON t."{2}"=p."{3}" '
+                'WHERE t."{2}" IS NOT NULL AND p."{3}" IS NULL'.format(child, parent, ccol, pcol),
+                ()).fetchone()
+            orphans = int(row["c"] or 0) if row else 0
+            if orphans:
+                violations.append((child, cname, orphans))
+        except Exception as exc:
+            raise RuntimeError(f"تعذر فحص المفتاح {cname} على {child}: {exc}")
+    return violations
+
+
+def _map_pool_exception(exc):
+    """ترجمة استثناءات الاقتناء إلى أخطاء sqlite3 مألوفة."""
+    return _sqlite3.OperationalError(f"تعذر فتح اتصال القاعدة: {type(exc).__name__}: {exc}")
 
 
 # =====================================================================
@@ -810,3 +922,164 @@ def db_info_safe() -> dict:
                 "pool_size": pool.max_size}
     finally:
         con.close()
+
+
+# =====================================================================
+# شفاء الأعمدة التلقائي (V14.6.0) — علاج جذر أخطاء «تعذر تنفيذ العملية»
+# =====================================================================
+# المشكلة الحقيقية: قاعدة مُجهزة بنسخة أقدم تعجز عن فهم أعمدة أضيفت لاحقاً
+# إلى جداول موجودة، لأن CREATE TABLE IF NOT EXISTS لا يضيف شيئاً لجدول
+# موجود أصلاً — فتفشل استعلامات الأعمدة الجديدة بخطأ قاعدة يظهر للمدير.
+# الحل: قراءة مخطط SQL الرسمي المرفق مع الحزمة، واستخراج كل عمود يعلنه،
+# وإضافة ما ينقص فقط (ADD COLUMN IF NOT EXISTS) بقيم افتراضية آمنة —
+# عملية إضافية حصراً: لا حذف ولا تعديل نوع ولا لمس أي صف بيانات.
+_DEF_BY_TYPE = {
+    "bigint": "0",
+    "double precision": "0",
+    "real": "0",
+    "integer": "0",
+    "boolean": "false",
+    "text": "''",
+}
+
+_CONSTRAINT_RE = re.compile(
+    r"^\s*(PRIMARY\s+KEY|FOREIGN\s+KEY|UNIQUE|CHECK|CONSTRAINT)\b", re.I)
+
+_CREATE_BLOCK_RE = re.compile(
+    r"CREATE\s+TABLE\s+IF\s+NOT\s+EXISTS\s+([A-Za-z_][A-Za-z0-9_]*)\s*\(", re.I)
+
+
+def _split_top_level(body: str):
+    """تقسيم فقرات CREATE TABLE على الفواصل العلوية فقط (تحترم الاقتباس والأقواس)."""
+    parts, buf, depth, quote = [], [], 0, None
+    for ch in body:
+        if quote:
+            buf.append(ch)
+            if ch == quote:
+                quote = None
+            continue
+        if ch == "'":
+            quote = ch
+            buf.append(ch)
+            continue
+        if ch == "(":
+            depth += 1
+            buf.append(ch)
+            continue
+        if ch == ")":
+            depth -= 1
+            buf.append(ch)
+            continue
+        if ch == "," and depth == 0:
+            parts.append("".join(buf))
+            buf = []
+            continue
+        buf.append(ch)
+    if buf:
+        parts.append("".join(buf))
+    return parts
+
+
+def _parse_schema_columns(schema_sql: str) -> dict:
+    """استخراج {table: [(column, pg_type, nullable, has_default)]} من مخطط SQL."""
+    tables = {}
+    for m in _CREATE_BLOCK_RE.finditer(schema_sql):
+        table = m.group(1)
+        depth = 1
+        i = m.end()
+        n = len(schema_sql)
+        quote = None
+        while i < n and depth > 0:
+            ch = schema_sql[i]
+            if quote:
+                if ch == quote:
+                    quote = None
+            elif ch == "'":
+                quote = ch
+            elif ch == "(":
+                depth += 1
+            elif ch == ")":
+                depth -= 1
+            i += 1
+        body = schema_sql[m.end():i - 1]
+        cols = []
+        for part in _split_top_level(body):
+            part = part.strip()
+            # إزالة تعليقات الأسطر داخل الفقرة
+            part = "\n".join(ln for ln in part.split("\n")
+                             if not ln.strip().startswith("--")).strip()
+            if not part or _CONSTRAINT_RE.match(part):
+                continue
+            col_m = re.match(r"([A-Za-z_][A-Za-z0-9_]*)\s+(.*)", part, re.S)
+            if not col_m:
+                continue
+            col = col_m.group(1)
+            rest = " ".join(col_m.group(2).split())
+            low = rest.lower()
+            if "generated by default as identity" in low or "primary key" in low:
+                continue  # عمود الهوية موجود دائماً في أي نسخة
+            if "check" in low:
+                low = low.split("check")[0]
+            mtype = re.match(r"(double precision|bigint|text|real|integer|boolean)",
+                             low)
+            if not mtype:
+                continue
+            pg_type = mtype.group(1)
+            nullable = "not null" not in low
+            has_default = bool(re.search(r"\bdefault\b", low))
+            cols.append((col, pg_type, nullable, has_default))
+        if cols:
+            tables.setdefault(table, []).extend(
+                c for c in cols if c not in tables.get(table, []))
+    return tables
+
+
+def heal_columns() -> int:
+    """إضافة كل عمود ناقص من المخطط الرسمي إلى الجداول الموجودة (Idempotent).
+
+    يعيد عدد الأعمدة المُضافة فعلياً. فشل ملف المخطط يُسجل ولا يوقف الإقلاع
+    (الفحص الصارم validate_schema يعمل بعده كالمعتاد)."""
+    import psycopg
+    schema_sql = os.path.join(os.path.dirname(os.path.abspath(__file__)),
+                              "sql", "01_schema.sql")
+    if not os.path.isfile(schema_sql):
+        log.warning("شفاء الأعمدة: مخطط SQL غير موجود عند %s — تخطينا", schema_sql)
+        return 0
+    with open(schema_sql, encoding="utf-8") as fh:
+        wanted = _parse_schema_columns(fh.read())
+    if not wanted:
+        return 0
+    added = 0
+    dsn = (os.getenv("DATABASE_URL") or "").strip()
+    with psycopg.connect(dsn, sslmode=PG_SSLMODE, connect_timeout=25,
+                         autocommit=True) as pcon:
+        with pcon.cursor() as cur:
+            cur.execute(
+                "SELECT table_name FROM information_schema.tables "
+                "WHERE table_schema='public' AND table_type='BASE TABLE'")
+            existing = {r[0] if not isinstance(r, dict) else r["table_name"]
+                        for r in cur.fetchall()}
+            for table, cols in wanted.items():
+                if table not in existing:
+                    continue
+                cur.execute(
+                    "SELECT column_name FROM information_schema.columns "
+                    "WHERE table_schema='public' AND table_name=%s", (table,))
+                have = {r[0] if not isinstance(r, dict) else r["column_name"]
+                        for r in cur.fetchall()}
+                for col, pg_type, nullable, has_default in cols:
+                    if col in have:
+                        continue
+                    default = "" if nullable or has_default else \
+                        " DEFAULT " + _DEF_BY_TYPE.get(pg_type, "''")
+                    stmt = ("ALTER TABLE {0} ADD COLUMN IF NOT EXISTS {1} {2}{3}"
+                            .format(table, col, pg_type.upper(), default))
+                    try:
+                        cur.execute(stmt)
+                        added += 1
+                        log.info("شفاء الأعمدة: أضيف %s.%s %s", table, col, pg_type)
+                    except Exception as exc:
+                        log.warning("شفاء الأعمدة: تخطي %s.%s — %s", table, col, exc)
+    if added:
+        log.info("شفاء الأعمدة اكتمل: أضيف %d عموداً ناقصاً", added)
+    return added

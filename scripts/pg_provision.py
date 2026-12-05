@@ -27,6 +27,7 @@ REQUIRED_TABLES = {
     "course_download_requests", "course_download_licenses", "course_modules",
     "lesson_progress", "favorites", "reviews", "sub_plans", "subscriptions",
     "wallet_tx", "referrals", "exams", "exam_questions", "exam_attempts",
+    "exam_retake_requests",
     "finance_log", "assignments", "assignment_subs", "live_classes",
     "attendance_sessions", "attendance", "library_items", "paths",
     "path_courses", "tickets", "ticket_msgs", "admin_log", "notifications",
